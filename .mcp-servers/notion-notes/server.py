@@ -34,9 +34,10 @@ server = MCPServer(
         "Notion 能力中枢（大脑）：所有 Notion 访问的唯一出入口，凭据与 API 细节都在此处，"
         "不要自行用 curl / 脚本直连 Notion API。\n"
         "工具：notion_search、notion_read_page、notion_analyze_images、notion_download_image、"
-        "notion_insert_caption、notion_append_blocks、notion_backup_page、notion_archive_page、"
-        "notion_restore_page、notion_get_style_guide、notion_delete_blocks、notion_update_block、"
-        "notion_nest_blocks、notion_move_blocks。\n"
+        "notion_insert_caption、notion_append_blocks、notion_append_table、notion_highlight、"
+        "notion_backup_page、notion_archive_page、notion_restore_page、notion_get_style_guide、"
+        "notion_delete_blocks、notion_update_block、notion_nest_blocks、notion_move_blocks。\n"
+        "表格用 notion_append_table（真表格块）；关键词上色用 notion_highlight。\n"
         "场景流程由 notion-course-notes skill（手）决定；本 MCP 只提供能力，不做流程判断。\n"
         "通用约定：改动前先 notion_backup_page；风格与折叠规则先 notion_get_style_guide。"
     ),
@@ -758,6 +759,162 @@ def notion_move_blocks(block_ids: str, after_block_id: str, dry_run: bool = Fals
     return json.dumps({"ok": okd["ok"] and not failed, "moved": ids, "new_ids": new_ids,
                        "deleted": okd["deleted"], "failed": okd["failed"] + failed,
                        "log": okd.get("log", []), "dry_run": dry_run}, ensure_ascii=False)
+
+
+# ---------- 表格 ----------
+def _cell_rich(v):
+    """单元格 spec -> rich_text 数组。支持纯字符串，或 {text,color,bold}。"""
+    if isinstance(v, (str, int, float)):
+        return [{"type": "text", "text": {"content": str(v)}}]
+    if isinstance(v, dict):
+        seg = {"type": "text", "text": {"content": str(v.get("text", ""))}}
+        ann = {}
+        if v.get("color"):
+            ann["color"] = v["color"]
+        if v.get("bold"):
+            ann["bold"] = True
+        if ann:
+            seg["annotations"] = ann
+        return [seg]
+    return [{"type": "text", "text": {"content": str(v)}}]
+
+
+@server.tool()
+def notion_append_table(page_ref: str, rows: str, has_column_header: bool = True,
+                        has_row_header: bool = False, after_block_id: str = "") -> str:
+    """在页面末尾（或指定块之后）插入一张真表格（Notion table block，非文本模拟）。
+    rows 是二维数组的 JSON 字符串，如 [["命令","干什么"],["npm install","装依赖"]]，
+    第一行在 has_column_header=true 时作表头。单元格可写纯字符串，或
+    {"text":"npm","color":"red","bold":true}（color 可选 red/blue/gray_background 等）。
+    after_block_id 非空则插到该块之后（可放进折叠标题下）。返回 {ok,table_id,rows,cols}。"""
+    try:
+        data = json.loads(rows) if isinstance(rows, str) else rows
+    except Exception as e:
+        return json.dumps({"ok": False, "error": f"rows 不是合法 JSON: {e}"}, ensure_ascii=False)
+    if not isinstance(data, list) or not data or not all(isinstance(r, list) for r in data):
+        return json.dumps({"ok": False, "error": "rows 必须是二维数组且非空"}, ensure_ascii=False)
+    ok, page = resolve_page(page_ref)
+    if not ok:
+        return json.dumps({"ok": False, "error": page}, ensure_ascii=False)
+    width = max(len(r) for r in data)
+    table_rows = []
+    for r in data:
+        cells = [_cell_rich(c) for c in r]
+        while len(cells) < width:            # 补齐短行，否则 Notion 报错
+            cells.append([{"type": "text", "text": {"content": ""}}])
+        table_rows.append({"object": "block", "type": "table_row",
+                           "table_row": {"cells": cells}})
+    table = {"object": "block", "type": "table",
+             "table": {"table_width": width,
+                       "has_column_header": bool(has_column_header),
+                       "has_row_header": bool(has_row_header),
+                       "children": table_rows}}
+    body = {"children": [table]}
+    if after_block_id:
+        body["after"] = after_block_id
+    ok2, res = api("PATCH", f"/blocks/{page['id']}/children", body)
+    if ok2:
+        new = (res.get("results") or [{}])[0]
+        return json.dumps({"ok": True, "table_id": new.get("id"), "rows": len(data),
+                           "cols": width, "page_id": page["id"]}, ensure_ascii=False)
+    return json.dumps({"ok": False, "error": res}, ensure_ascii=False)
+
+
+# ---------- 关键词高亮 ----------
+def _mk_seg(seg, text, color):
+    """以原段为模板生成新段：继承原 annotations / link，仅覆盖 color。"""
+    new = {"type": "text", "text": {"content": text}}
+    link = (seg.get("text") or {}).get("link")
+    if link:
+        new["text"]["link"] = link
+    ann = dict(seg.get("annotations") or {})
+    if color:
+        ann["color"] = color
+    if ann:
+        new["annotations"] = ann
+    return new
+
+
+def _find_ranges(full, kws):
+    ranges = []
+    for kw in kws:
+        if not kw:
+            continue
+        i = full.find(kw)
+        while i >= 0:
+            ranges.append((i, i + len(kw)))
+            i = full.find(kw, i + len(kw))
+    return sorted(ranges)
+
+
+def _highlight_rich(rich, ranges, color):
+    """按全局字符区间给 rich_text 上色；保留原有加粗/斜体/链接/颜色。"""
+    out, offset = [], 0
+    for seg in rich:
+        t = seg.get("type")
+        content = (seg.get("text") or {}).get("content", "") if t == "text" else seg.get("plain_text", "")
+        start, end = offset, offset + len(content)
+        if t != "text":
+            out.append(seg)              # mention / equation 等原样保留，不参与标色
+            offset = end
+            continue
+        local = [(max(s, start) - start, min(e, end) - start)
+                 for s, e in ranges if max(s, start) < min(e, end)]
+        if not local:
+            out.append(seg)
+        else:
+            local.sort()
+            pos = 0
+            for a, b in local:
+                if a > pos:
+                    out.append(_mk_seg(seg, content[pos:a], None))
+                out.append(_mk_seg(seg, content[a:b], color))
+                pos = b
+            if pos < len(content):
+                out.append(_mk_seg(seg, content[pos:], None))
+        offset = end
+    return out
+
+
+@server.tool()
+def notion_highlight(block_ids: str, keywords: str, color: str = "red") -> str:
+    """给指定块里的关键词加颜色（默认红色文字），保留原有加粗/斜体/链接/颜色。
+    block_ids 逗号分隔；keywords 用 | 分隔多个（如 "装|跑"）。
+    color 可选 red/blue/green/orange/purple/gray/gray_background/yellow_background 等。
+    只改颜色，不改文字。返回 {ok,updated,failed}。"""
+    ids = [x.strip() for x in (block_ids or "").split(",") if x.strip()]
+    kws = [x.strip() for x in (keywords or "").split("|") if x.strip()]
+    if not ids or not kws:
+        return json.dumps({"ok": False, "error": "block_ids 与 keywords 都不能为空"}, ensure_ascii=False)
+    updated, failed = [], []
+    for bid in ids:
+        ok, blk = api("GET", f"/blocks/{bid}")
+        if not ok:
+            failed.append({"id": bid, "error": blk.get("message", str(blk))})
+            continue
+        btype = blk.get("type")
+        if btype == "table_row":
+            failed.append({"id": bid, "error": "表格单元格请用 notion_append_table 的 color 字段"})
+            continue
+        body = blk.get(btype) or {}
+        rich = body.get("rich_text") or []
+        if not rich:
+            failed.append({"id": bid, "error": f"该块类型 {btype} 没有 rich_text"})
+            continue
+        full = "".join((s.get("text") or {}).get("content", "") if s.get("type") == "text"
+                       else s.get("plain_text", "") for s in rich)
+        ranges = _find_ranges(full, kws)
+        if not ranges:
+            failed.append({"id": bid, "error": "未找到关键词"})
+            continue
+        new_rich = _highlight_rich(rich, ranges, color)
+        ok2, res = api("PATCH", f"/blocks/{bid}", {btype: {"rich_text": new_rich}})
+        if ok2:
+            updated.append(bid)
+        else:
+            failed.append({"id": bid, "error": res.get("message", str(res))})
+    return json.dumps({"ok": len(failed) == 0, "updated": updated, "failed": failed},
+                      ensure_ascii=False)
 
 
 if __name__ == "__main__":

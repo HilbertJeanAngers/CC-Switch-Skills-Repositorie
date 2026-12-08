@@ -14,6 +14,8 @@ Notion 笔记的**能力中枢（大脑）**——唯一持有 Notion 访问能�
 | `notion_download_image` | 下载图片到本地供 agent 看图识别 |
 | `notion_insert_caption` | 在指定图片前插入注释文字 |
 | `notion_append_blocks` | 追加任意块（标题/代码/折叠标题等），用于知识库重建 |
+| `notion_append_table` | 插入真表格（table 块），支持表头、单元格颜色 |
+| `notion_highlight` | 给指定块的关键词上色（默认红字），保留原格式 |
 | `notion_backup_page` | 改动前备份页面 |
 | `notion_archive_page` | 把页面移入 Notion 回收站（可恢复） |
 | `notion_restore_page` | 撤销归档，或按记录批量恢复 |
