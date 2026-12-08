@@ -24,6 +24,8 @@ agent_created: true
 | `notion_download_image(url, name)` | 下载图片到本地（附放大版）供看图识别 | 识别图中知识点时 |
 | `notion_insert_caption(page_ref, image_block_id, text, block_type)` | 在图前插注释，内置防重复 | 逐张补注释 |
 | `notion_append_blocks(page_ref, blocks)` | 追加任意块（每项 ≤100 项） | 只用于新增内容，**不用于整理** |
+| `notion_append_table(page_ref, rows, ...)` | 插入真表格（table 块），支持表头/单元格颜色 | 需要表格时用，别用文本模拟 |
+| `notion_highlight(block_ids, keywords, color)` | 按关键词给块内文字上色，保留原格式 | 重点高亮首选（见手段 D） |
 | `notion_delete_blocks(ids, dry_run)` | 原地归档块，可批量 | 删除空块/冗余块（可 `notion_restore_blocks` 撤销） |
 | `notion_update_block(id, patch)` | 原地改块文字/折叠状态 | 把标题设为可折叠、改错字 |
 | `notion_nest_blocks(heading_id, ids)` | 把块复制进折叠标题并删原块 | 原地折叠嵌套（先复制后删，失败回滚） |
@@ -170,10 +172,10 @@ agent_created: true
 
 1. 先定清单：每节挑 1~2 处核心结论 / 硬性红线 / 易错点，整页控制在 10~15 处。
 2. **颜色用红色文字（`red`）**，不是红底黑字（`red_background`）。Notion 同一段文字**只能有一个颜色**，红字与灰底（`gray_background`）不能叠加——默认取红字，用户明确要灰底时才换，并在交付时如实说明这个平台限制。
-3. **不动原有高亮**：翻新前先读出现有 `rich_text` 各段的 `annotations`，在原有分段上只改颜色；原有的加粗/斜体/下划线/颜色/链接/行内代码必须原样保留。
-4. `notion_update_block(block_id, patch)` 重写该块 `rich_text`：目标片段单独成段并设 `annotations.color = "red"`，其余文字按原顺序原样保留。
+3. **首选 `notion_highlight(block_ids, keywords, color="red")`**：keywords 用 `|` 分隔多个目标短语，工具会自动按字符区间切分 `rich_text`，**保留原有加粗/斜体/下划线/颜色/链接/行内代码**，只改关键词那段的颜色。比手工重写安全得多。
+4. 关键词跨块时按块分批调用；`notion_highlight` 对 mention/equation 段原样跳过，不会破坏。
 5. **铁律：只加色，不改字**。不改写、不补标点、不调整语序——高亮前后文字必须逐字一致。
-6. 表格、代码块、图片块不刷红。
+6. 表格、代码块、图片块不刷红；表格内要强调就在 `notion_append_table` 建表时给单元格 `color`。
 7. 复验：读回对比原文，确认文字未变、原有格式未被冲掉。
 
 ---
