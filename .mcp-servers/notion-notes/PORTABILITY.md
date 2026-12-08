@@ -84,3 +84,30 @@ Notion 能力由本目录的 notion-notes 独占提供（大脑）；`notion-cou
 - 环境变量从注册表注入 → `mysql_connect` 成功连到 `39.184.152.5:10061`
 - `mysql_query("SELECT 1 AS ok, DATABASE() AS db")` 返回 `{"ok":1,"db":"wttg"}` ✅
 - notion-notes 经 `uv run --with` 现拉依赖：握手成功、8 工具齐全、`notion_search` 返回 2 条结果 ✅
+
+## notion-notes 改为全远程执行（2026-12-08）
+
+进一步把 notion-notes 从"本地脚本 + uv 装依赖"改成"uv 直接从 GitHub 拉脚本执行"，本地不再保存运行副本（与 REA 的 `npx -y` 同构，只是 Python 侧对应 `uv run <URL>`）。
+
+| 项目 | 改造前 | 改造后 |
+|---|---|---|
+| 启动命令 | `uv run --with mcp>=2 --with Pillow python ${USERPROFILE}/.mcp-servers/notion-notes/server.py` | `uv run --with mcp>=2 --with Pillow https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.mcp-servers/notion-notes/server.py` |
+| env | 无 | `UV_SYSTEM_CERTS=1`（必需，见下） |
+| 代码生效方式 | 同步到本地运行位 | `git push` 到 `main` 后立即生效，无本地同步步骤 |
+
+**`UV_SYSTEM_CERTS=1` 是必需的，不是可选优化。** 本机网络上有代理 CA，uv 默认用内置根证书，对 `raw.githubusercontent.com` 报 `invalid peer certificate: UnknownIssuer`（同期 curl 访问同一 URL 返回 200）。开这个开关让 uv 改用系统证书库才能连通。注意 `UV_NATIVE_TLS` 是同一功能的旧名，已被 uv 标记弃用，勿用。
+
+**行为特征（实测，uv 0.12.0）**
+
+- uv **每次启动都重新联网拉取脚本**，无本地回退：用无效代理模拟断网后立即 tcp 连接失败。因此本机必须能访问 GitHub，断网/被墙时 notion-notes 不可用。
+- 环境（依赖）按内容哈希缓存，缓存热时启动约 1.65 秒；首次或依赖变更时更慢。
+- 远程脚本与本地脚本行为完全一致：实测握手成功、17 个工具全部注册（含 2026-12-08 新增的 `notion_append_table`、`notion_highlight`）。
+
+**改动落点（三处必须一致）**
+
+1. `C:/Users/123456/.workbuddy/mcp.json`
+2. 本仓库 `.mcp-servers/mcp.template.json`
+3. `C:/Users/123456/.cc-switch/cc-switch.db` 的 `mcp_servers` 表（`sync_mcp_template.py apply --only notion-notes`）
+
+**注意**：远程模式只认已 push 的 `main` 分支内容。改 `server.py` 后不 push 则配置不会生效；本地 `~/.mcp-servers/notion-notes/` 目录已不再被任何配置引用，仅作历史备份保留，可随时删除。
+
