@@ -111,13 +111,7 @@ Notion 能力由本目录的 notion-notes 独占提供（大脑）；`notion-cou
 
 **注意**：远程模式只认已 push 的 `main` 分支内容。改 `server.py` 后不 push 则配置不会生效；本地 `~/.mcp-servers/notion-notes/` 目录已不再被任何配置引用，仅作历史备份保留，可随时删除。
 
-**反向分发注意**：`sync_skills.py` 的 MCP 组默认会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，会把已删除的本地目录重新建出来。本地副本删除后，反向分发请加 `--no-mcp`：
-
-```
-python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/sync_skills.py" \
-  --source "D:/My_Program/Ai Work_Space/My Skills" \
-  --target "C:/Users/123456/.cc-switch/skills" --no-mcp
-```
+**不再有"反向分发"这一步**（2026-12-09）：原来会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/` 的 `sync_skills.py` 已删除——CC Switch 现在自己从 git 仓库拉 skill，脚本覆盖会污染它的哈希校验。MCP 代码只认 `main` 分支的 raw URL，本机不需要任何副本。
 
 **日常改完怎么发布**：用 `skill-upload-to-git/scripts/publish_mcp.py`，一条命令完成 add/commit/push + 远端校验 + （模板有变动时）CC 数据库回填：
 

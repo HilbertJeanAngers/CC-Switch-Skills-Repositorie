@@ -7,7 +7,7 @@ description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 
 
 以 git 目标库为唯一编辑起点和真相源：所有 skill / MCP 的修改都直接改 `D:/My_Program/Ai Work_Space/My Skills/`，提交推送到 git 后，由 **CC Switch 自己从仓库拉更新**（2026-12-09 起，11 个 skill 已全部绑定到 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`）。核心是**git 为真相源 → 推送验证指针 → CC 里点「检查更新 / 更新」→ 用户勾选投影**。
 
-`sync_skills.py` 的常规分发职能**已退役**：CC Switch 现在自己管主副本并按哈希校验，脚本再去覆盖 `~/.cc-switch/skills/` 会被判成"本地被篡改"。它只保留两个应急用途（首次批量导入、CC 连不上仓库）。
+原来那个把 skill 文件写进 CC 源库的批量脚本 `sync_skills.py` **已于 2026-12-09 删除**。CC 现在自己管主副本并按哈希校验，脚本覆盖会被判成"本地被篡改"，让「检查更新」不可信。应急时直接手工复制目录，或把仓库去掉再重新添加一次。
 
 ## 三处角色（重要）
 
@@ -38,19 +38,16 @@ CC Switch 界面里 Source 列显示 `Local` 就是前者。转换方式是**从
 
 用户可覆盖源/目标。CC Switch 登记的 skill 仓库列表在 `C:/Users/123456/.cc-switch/cc-switch.db` 的 `skill_repos` 表（含 owner/name/branch/host）。
 
-`sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组（自写 MCP 走远程拉取，反向分发时**一律加**）。默认方向仍是 CC→git（兼容旧用法）。
-
-**但这个脚本现在只用于应急**，常规改动不要跑它——CC 源库由 CC Switch 从仓库拉，脚本覆盖会干扰它的哈希比对。
+**skill 的分发只走 CC Switch**：脚本里不再有"把文件复制到 CC 源库"这个动作。CC 按内容哈希判断主副本是否被外部改动，任何绕过它的写入都会污染这个判断。
 
 ### 脚本分工
 
 | 脚本 | 作用 |
 |---|---|
-| `sync_skills.py` | **应急**：skill 组批量复制（首次导入 / CC 拉不到仓库时）。常规更新不用 |
 | `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 |
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 |
 | `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） |
-| `install.py` | 换新电脑一键移植，编排上面几个并报待勾选项 |
+| `install.py` | 换新电脑：环境检查 + MCP 回填 + 报告 skill 安置状态 |
 
 ## 改完 MCP 推到 git（一键发布）
 
@@ -160,19 +157,23 @@ rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository 
 
 ```bash
 git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git "D:/My_Program/Ai Work_Space/My Skills"
+```
+
+然后在 CC Switch 里「添加仓库」指向本仓库（分支 `main`、skills 路径留空），从仓库逐个安装并勾选 agent。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
+
+接着回填 MCP 配置：
+
+```bash
 cd "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts"
 python install.py --dry-run    # 先看会做什么
 python install.py              # 执行
 ```
 
-`install.py` 依次做四件事：
+`install.py` 依次做三件事：
 
-1. 环境检查（git 仓库、CC 目录、数据库、模板 `required_env` 里缺哪些变量）
-2. 备选：skill 组复制到 CC Switch 源库（`sync_skills.py --no-mcp`，只在 CC 拉不到仓库时用；正常路径是在 CC 里加仓库后从仓库安装）
-3. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
-4. 列出还需要你在 CC Switch 里勾选的 skill
-
-**新机推荐路径**：`git clone` → 在 CC Switch 加仓库 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`（分支 main、skills 路径留空）→ 从仓库逐个安装并勾选 agent → 跑 `install.py` 只做 MCP 回填与环境检查。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
+1. 环境检查（git 仓库、CC 数据库、模板 `required_env` 里缺哪些变量）
+2. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
+3. 报告 skill 安置状态：仓库里有但没安装的、装了但没给 workbuddy 启用的、已是仓库来源的有几个
 
 ### 仍需人工的三件
 
@@ -213,15 +214,15 @@ git rev-parse HEAD
 
 ### 4. 在 CC Switch 里拉取新版
 
-git 推送成功后，**由用户在 CC Switch 界面点一次更新**，不要跑 `sync_skills.py`：
+git 推送成功后，**由用户在 CC Switch 界面点一次更新**：
 
 1. CC Switch → 左侧栏 `Skills` → 顶部 `已安装`
 2. 页头点 **「检查更新」**（按内容哈希比对远端，只提示有变化的）
 3. 有更新就点 **「更新」**，CC 重新下载并投影到已勾选的 agent
 
-**为什么不用脚本了**：CC 现在按哈希判断本地副本是否被改过。用 `sync_skills.py` 覆盖 `~/.cc-switch/skills/` 会让它把文件判成"本地被篡改"，之后「检查更新」的行为就不可信了。脚本只在两种情况下用：新机首次批量导入，或 CC 拉不到仓库时应急。
+**别手工把文件塞进 `~/.cc-switch/skills/`**：CC 按哈希判断主副本是否被外部改动，绕过它的写入会让它把文件判成"本地被篡改"，之后「检查更新」的行为就不可信了。仓库连不上时，正确做法是在 CC 里把仓库删掉重加一次。
 
-**自写 MCP 不需要这一步**（客户端从 `main` 的 raw URL 自拉），所以任何应急分发都要加 `--no-mcp`，否则 MCP 组会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，把已删除的目录重建出来，让你以为它还在本地生效。
+**自写 MCP 不需要这一步**（客户端从 `main` 的 raw URL 自拉），也不要把 `.mcp-servers/*` 复制到 `~/.mcp-servers/`——那个目录已空，放进去不会被执行。
 
 若只改了 MCP 配置（模板），还要把模板回填到 CC 数据库：见 `MCP_TEMPLATE.md`（用 `publish_mcp.py` 发布时会自动做）。
 
@@ -237,10 +238,11 @@ git 推送成功后，**由用户在 CC Switch 界面点一次更新**，不要�
 
 ## 幂等原则
 
-若第 1 步发现 git 目标库与 CC 源库一致、且 `ls-remote` 哈希与 HEAD 一致，说明早已同步完成——**直接报告现状，不要做无谓的 commit / push / 分发**。
+若第 2 步发现工作区干净、`ls-remote` 哈希与 HEAD 一致，且 CC 里已安装版本与仓库内容一致（`diff` 无差异），说明早已同步完成——**直接报告现状，不要做无谓的 commit / push**。
 
 ## 注意
 
 - 中文目录名在 git 里正常，不必改成英文
 - 推送属于外部动作，若用户只说"复刻/同步"而没说"上传"，做到复刻即可，推送前确认
 - 目标若还不是 git 仓库，先问用户要哪个远端仓库，再 `git init` + `git remote add origin <url>`
+- **删除文件后要留意 CC 里的残留**：CC 更新是覆盖内容，删掉的文件可能在 `~/.cc-switch/skills/<name>/` 和 agent 本地目录里留下孤本。更新后 `diff -rq` 对照仓库，多出来的文件手工清掉

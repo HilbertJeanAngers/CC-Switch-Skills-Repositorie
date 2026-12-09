@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""新机一键移植：把 git 真相源的 skill + MCP 配置安置到本机。
+"""新机一键移植：把 git 真相源的环境与 MCP 配置安置到本机。
 
-换电脑后只需要三步：
+换电脑后：
   1. git clone <仓库> 到任意位置
-  2. python skill-upload-to-git/scripts/install.py --dry-run   # 先看会做什么
-  3. python skill-upload-to-git/scripts/install.py             # 执行
-  4. 打开 CC Switch 勾选要给哪些 agent 用（脚本会列出待勾选项）
+  2. 装好 CC Switch，在里面「添加仓库」指向本仓库（分支 main，skills 路径留空），
+     再从仓库把 skill 安装到需要的 agent —— 这一步让 CC 记住来源，之后才能「检查更新」
+  3. python skill-upload-to-git/scripts/install.py --dry-run   # 先看会做什么
+  4. python skill-upload-to-git/scripts/install.py             # 回填 MCP 配置
+  5. 重启会话 / 重连 MCP
 
 本脚本做三件事：
-  - skill 组：仓库根目录的 skill 反向分发到 CC Switch 源库（调 sync_skills.py）
+  - 环境检查：git 仓库、CC 数据库、模板 required_env 里缺哪些变量
   - MCP 配置：.mcp-servers/mcp.template.json 回填 cc-switch.db（调 sync_mcp_template.py）
-  - 报告：列出还需要人工在 CC Switch 界面勾选的 skill
+  - 报告：仓库里有但 CC 里还没安装 / 还没给 workbuddy 启用的 skill
 
-MCP 代码不需要安置：notion-notes 已改为客户端从 GitHub raw URL 拉取，
-本机不保存副本，所以同步时一律加 --no-mcp，避免把空目录重建出来造成错觉。
+skill 文件不再由本脚本复制到 CC 源库：CC Switch 自己从仓库拉取，脚本覆盖会和它的
+哈希校验冲突（被判成"本地被篡改"）。MCP 代码也不需要安置——notion-notes 由客户端
+从 GitHub raw URL 拉取，本机不保存副本。
 """
 
 import argparse
@@ -56,21 +59,29 @@ def repo_skills() -> list[str]:
                   if p.is_dir() and not p.name.startswith("."))
 
 
-def pending_selection(db: Path) -> list[str]:
-    """列出仓库里有、但 CC Switch 还没给 workbuddy 启用的 skill。"""
+def cc_state(db: Path) -> tuple[list[str], list[str], list[str]]:
+    """返回 (未安装, 未给 workbuddy 启用, 已是仓库来源)。
+
+    「未安装」= 仓库里有但数据库没有同名记录；
+    「未启用」= 有记录但 enabled_workbuddy=0。
+    """
+    names = repo_skills()
     if not db.exists():
-        return []
-    names = set(repo_skills())
+        return names, [], []
     try:
         con = sqlite3.connect(str(db))
         rows = con.execute(
-            "select name, enabled_workbuddy from skills"
+            "select name, enabled_workbuddy, repo_owner from skills"
         ).fetchall()
         con.close()
     except Exception as e:
         warn(f"读数据库失败，跳过勾选检查：{e}")
-        return []
-    return sorted(n for n, enabled in rows if n in names and not enabled)
+        return [], [], []
+    installed = {n for n, _, _ in rows}
+    disabled = sorted(n for n, e, _ in rows if n in names and not e)
+    from_repo = sorted(n for n, _, owner in rows if n in names and owner)
+    missing = sorted(n for n in names if n not in installed)
+    return missing, disabled, from_repo
 
 
 def main():
@@ -85,7 +96,6 @@ def main():
     ap.add_argument("--repo", default=str(REPO_ROOT), help="git 真相源仓库根目录")
     ap.add_argument("--cc-skills", default=str(CC_SKILLS), help="CC Switch 源库目录")
     ap.add_argument("--db", default=str(CC_DB), help="cc-switch.db 路径")
-    ap.add_argument("--skip-skills", action="store_true", help="跳过 skill 分发")
     ap.add_argument("--skip-mcp", action="store_true", help="跳过 MCP 配置回填")
     args = ap.parse_args()
 
@@ -114,15 +124,6 @@ def main():
         bad("仓库根目录下没有 skill 目录")
         sys.exit(1)
     ok(f"发现 {len(skills)} 个 skill：{', '.join(skills)}")
-
-    if cc_skills.exists():
-        ok("CC 源库目录存在")
-    else:
-        if dry:
-            warn(f"CC 源库目录不存在，执行时会创建：{cc_skills}")
-        else:
-            cc_skills.mkdir(parents=True, exist_ok=True)
-            ok(f"已创建 CC 源库目录：{cc_skills}")
 
     if db.exists():
         ok("cc-switch.db 存在")
@@ -153,17 +154,6 @@ def main():
 
     rc_all = 0
 
-    if not args.skip_skills:
-        skill_args = ["--source", str(repo), "--target", str(cc_skills), "--no-mcp"]
-        if dry:
-            skill_args.append("--dry-run")
-        rc = call(SCRIPT_DIR / "sync_skills.py", skill_args, "skill 分发到 CC 源库")
-        rc_all = rc_all or rc
-        if rc == 0:
-            ok("skill 组分发完成")
-        else:
-            bad("skill 组分发失败")
-
     if not args.skip_mcp:
         if db.exists():
             mcp_args = ["apply", "--db", str(db), "--template", str(TEMPLATE)]
@@ -178,17 +168,25 @@ def main():
         else:
             warn("跳过 MCP 回填：数据库不存在")
 
-    print("\n=== 还需你在 CC Switch 里做 ===")
-    todo = pending_selection(db) if not dry else []
+    print("\n=== skill 安置状态 ===")
     if dry:
-        print("  dry-run 不检查勾选状态，执行后会列出。")
-    elif todo:
-        print("  以下 skill 还没给 workbuddy 启用，请在 CC Switch 界面勾选：")
-        for n in todo:
-            print(f"    - {n}")
+        print("  dry-run 不检查安装状态，执行后会列出。")
     else:
-        print("  没有待勾选项，或数据库里还没有这些记录。")
-        print("  若 CC Switch 里看不到新 skill，先在它界面里刷新一次 skill 列表。")
+        missing, disabled, from_repo = cc_state(db)
+        if missing:
+            print("  仓库里有、CC 里还没安装的：")
+            for n in missing:
+                print(f"    - {n}")
+            print("  处理：CC Switch → Skills → 发现 → 仓库 → 选本仓库 → 安装并勾选 agent")
+        if disabled:
+            print("  已安装但没给 workbuddy 启用的：")
+            for n in disabled:
+                print(f"    - {n}")
+            print("  处理：CC Switch → Skills → 已安装 → 打开 WorkBuddy 开关")
+        if not missing and not disabled:
+            print("  仓库里的 skill 都已安装并启用。")
+        if from_repo:
+            print(f"  已是仓库来源（可检查更新）：{len(from_repo)} 个")
 
     print("\n=== 完成后的动作 ===")
     print("  1. 在 CC Switch 勾选 skill → 它会投影到各 agent 本地目录")
