@@ -1,6 +1,6 @@
 ---
 name: skill-upload-to-git
-description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 仓库。用于用户说"同步 skill 到仓库""把 skill 上传 git""复刻 skill 库""更新 skill 仓库""改完 MCP 推送到 git""发布 MCP""MCP 改完推上去""修改 MCP 后同步 git"等场景。默认源为 CC Switch 的 skill 库，默认目标为 D:\My_Program\Ai Work_Space\My Skills。
+description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 仓库，以及跟进第三方 skill 上游版本、换新电脑一键移植。用于用户说"同步 skill 到仓库""把 skill 上传 git""复刻 skill 库""更新 skill 仓库""改完 MCP 推送到 git""发布 MCP""MCP 改完推上去""修改 MCP 后同步 git""第三方 skill 跟上游更新""把别人的 skill 放进来""换电脑移植 skill""迁移 skill 库"等场景。默认源为 CC Switch 的 skill 库，默认目标为 D:\My_Program\Ai Work_Space\My Skills。
 ---
 
 # Skill / MCP 上传 Git 仓库
@@ -28,6 +28,16 @@ description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 
 用户可覆盖源/目标。CC Switch 登记的 skill 仓库列表在 `C:/Users/123456/.cc-switch/cc-switch.db` 的 `skill_repos` 表（含 owner/name/branch/host）。
 
 `sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组（自写 MCP 走远程拉取，反向分发时**一律加**）。默认方向仍是 CC→git（兼容旧用法）；**新流程反向分发时显式指定 `--source`/`--target`**。
+
+### 脚本分工
+
+| 脚本 | 作用 |
+|---|---|
+| `sync_skills.py` | skill 组同步（git 真相源 ↔ CC 源库），`--no-mcp` 关掉 MCP 组 |
+| `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 |
+| `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 |
+| `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） |
+| `install.py` | 换新电脑一键移植，编排上面几个并报待勾选项 |
 
 ## 改完 MCP 推到 git（一键发布）
 
@@ -77,6 +87,87 @@ uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skil
 要**重启会话或重连 MCP** 才生效：客户端只在启动时拉 `main`，不会热替换正在跑的进程。这一步不完成，用户会以为"推了没生效"。
 
 **注意**：远程模式依赖仓库公开。若把仓库改为私有，`uv run <raw URL>` 将因鉴权失败而无法启动 MCP——留在此模式就不要私有化。
+
+## 第三方 skill：跟上游版本走
+
+仓库里有两类 skill，处理方式相反：
+
+| 类型 | 位置 | 谁改 | 上游更新时 |
+|---|---|---|---|
+| 自建 | 直接放在仓库根 | 你/AI 直接改 | 无上游 |
+| 第三方 | 同样放根，但登记进 `.upstream.json` | **不要手改** | 整体覆盖 |
+
+`.upstream.json` 是第三方 skill 的上游登记表，一条记录长这样：
+
+```json
+"reverse-engineer-anything": {
+  "kind": "npm",
+  "package": "rea-agents",
+  "subpath": "skills/reverse-engineer-anything",
+  "synced_version": "7.0.0",
+  "repo": "https://github.com/morluto/rea"
+}
+```
+
+`kind` 支持两种：
+
+- `npm`：跟 npm 包版本，`synced_version` 记版本号
+- `git`：跟仓库分支，`synced_commit` 记 commit sha，`ref` 默认 `main`
+
+### 用法
+
+```bash
+python skill-upload-to-git/scripts/sync_upstream.py --check           # 只看有没有新版
+python skill-upload-to-git/scripts/sync_upstream.py --apply --dry-run # 下载并列文件差异
+python skill-upload-to-git/scripts/sync_upstream.py --apply           # 覆盖并更新登记表
+```
+
+`--apply` 覆盖前会检查目标目录在 git 里是否干净，有未提交改动默认拒绝执行（防止吞掉你的修改），确认要丢再加 `--force`。`--only <name>` 只处理一个。
+
+### 纯镜像，不做合并
+
+上游内容整体覆盖本地副本。**想定制就别登记在这里**，另存为自建 skill——否则下次跟进会被覆盖。回滚靠 git 本身：`git diff` 看改动，`git checkout -- <目录>` 还原。
+
+### 版本必须和 MCP 对齐
+
+skill 和它配套的 MCP server 是同一版本发布的。`sync_upstream.py` 会读 `~/.workbuddy/mcp.json` 里同一个包被锁定的版本，和上游 latest 不一致时给出提示——这时候用 `--version <锁定版本>` 跟着锁，否则 skill 会描述出当前 server 根本调不到的能力。
+
+rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository main may describe capabilities absent from an older npm release`。所以它跟 npm 版本，不跟 `morluto/rea` 的 main。
+
+### 收录一个新的第三方 skill
+
+1. 从上游取出 skill 目录，原样放到仓库根（目录名和 skill 名一致）
+2. 在 `.upstream.json` 的 `skills` 下加一条记录，字段照现有那条写
+3. 跑 `sync_upstream.py --check` 确认版本对得上、差异为零
+4. 走下面的正常提交流程
+
+## 换新电脑：一键移植
+
+已推送的仓库就是全部资产：skill 目录、`.mcp-servers/mcp.template.json`、`.upstream.json`。MCP 代码不用搬——客户端从 `main` 的 raw URL 自拉。
+
+```bash
+git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git "D:/My_Program/Ai Work_Space/My Skills"
+cd "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts"
+python install.py --dry-run    # 先看会做什么
+python install.py              # 执行
+```
+
+`install.py` 依次做四件事：
+
+1. 环境检查（git 仓库、CC 目录、数据库、模板 `required_env` 里缺哪些变量）
+2. skill 组反向分发到 CC Switch 源库（`sync_skills.py --no-mcp`）
+3. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
+4. 列出还需要你在 CC Switch 里勾选的 skill
+
+### 仍需人工的三件
+
+- **环境变量**：`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*` 等，按脚本列出的清单设好
+- **CC Switch 勾选**：决定哪些 skill 给哪些 agent 用，这一步 AI 不代替
+- **重启会话**：MCP 只在启动时拉取 `main`，不热替换正在跑的进程
+
+### 前置条件
+
+新机要先装好 CC Switch 并打开一次，让它生成 `cc-switch.db`（有表结构才能回填）。缺数据库时脚本会跳过 MCP 回填并提示。
 
 ## 流程（新：git 为真相源）
 

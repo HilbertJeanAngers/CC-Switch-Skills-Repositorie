@@ -1,0 +1,18 @@
+{
+  "_meta": {
+    "purpose": "第三方 skill 的上游登记表。本仓库是唯一真相源，这里记录哪些目录来自外部、以及跟到哪个版本。",
+    "policy": "纯镜像：sync_upstream.py 用上游内容整体覆盖本地副本，不做三路合并。要定制就不要放进这里，改为自建 skill。",
+    "usage": "python skill-upload-to-git/scripts/sync_upstream.py --check   # 只看有没有新版\npython skill-upload-to-git/scripts/sync_upstream.py --apply   # 拉新版覆盖并更新 synced_* 字段",
+    "updated": "2026-12-09"
+  },
+  "skills": {
+    "reverse-engineer-anything": {
+      "kind": "npm",
+      "package": "rea-agents",
+      "subpath": "skills/reverse-engineer-anything",
+      "synced_version": "7.0.0",
+      "repo": "https://github.com/morluto/rea",
+      "note": "跟 npm 包版本走，不跟 git main。skill 与 MCP server 同版本发布，跟 main 会描述出当前 server 不具备的能力（官方 SKILL.md 原话：a skill installed from repository main may describe capabilities absent from an older npm release）。"
+    }
+  }
+}

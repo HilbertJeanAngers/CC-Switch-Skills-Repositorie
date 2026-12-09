@@ -23,6 +23,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DB = " ~/.cc-switch/cc-switch.db".strip()
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SKILL_DIR = SCRIPT_DIR.parent
+REPO_ROOT = SKILL_DIR.parent
+
+
+def default_template() -> str:
+    """模板真相在仓库根的 .mcp-servers/ 下。
+
+    历史布局曾把模板放在 skill 目录内，这里做回退兼容；两处都没有时返回
+    仓库根路径，让报错信息指向正确的位置。
+    """
+    for cand in (REPO_ROOT / ".mcp-servers" / "mcp.template.json",
+                 SKILL_DIR / "mcp.template.json"):
+        if cand.exists():
+            return str(cand)
+    return str(REPO_ROOT / ".mcp-servers" / "mcp.template.json")
 AGENTS = [
     "claude", "codex", "gemini", "grokbuild", "opencode", "hermes", "mcode",
     "pi", "agy", "kimi", "omp", "dsh", "copilot", "workbuddy",
@@ -231,7 +248,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("direction", choices=["export", "apply"])
     p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--template", default=str(Path(__file__).resolve().parent.parent / "mcp.template.json"))
+    p.add_argument("--template", default=default_template())
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--only", nargs="*", help="只处理指定 MCP id")
     args = p.parse_args()
