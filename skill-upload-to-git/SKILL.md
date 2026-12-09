@@ -245,4 +245,5 @@ git 推送成功后，**由用户在 CC Switch 界面点一次更新**：
 - 中文目录名在 git 里正常，不必改成英文
 - 推送属于外部动作，若用户只说"复刻/同步"而没说"上传"，做到复刻即可，推送前确认
 - 目标若还不是 git 仓库，先问用户要哪个远端仓库，再 `git init` + `git remote add origin <url>`
-- **删除文件后要留意 CC 里的残留**：CC 更新是覆盖内容，删掉的文件可能在 `~/.cc-switch/skills/<name>/` 和 agent 本地目录里留下孤本。更新后 `diff -rq` 对照仓库，多出来的文件手工清掉
+- **删除文件后 CC 会一起清掉**（2026-12-09 实测）：CC 更新时整体替换该 skill 目录，仓库里删掉的文件在 CC 主副本和 agent 目录里也会消失，不留孤本。但更新后仍建议 `diff -rq` 复核一次，确认没漏
+- **行尾差异是假警报**：仓库用 `.gitattributes` 强制 LF，CC 从 GitHub 拉到的也是 LF。若 `diff` 只报某几个 `SKILL.md` 不同、`diff --strip-trailing-cr` 后一致，就是本地编辑工具写成了 CRLF，`git add --renormalize` 或直接转 LF 即可，不需要怀疑同步断了
