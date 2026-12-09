@@ -11,14 +11,14 @@ CC Switch 的 `cc-switch.db` 记录了所有 MCP 的定义和各 agent 的启用
 | 文件 | 作用 |
 |---|---|
 | `.mcp-servers/mcp.template.json` | 真相模板：各 MCP 的完整配置 + 启用开关，**所有密钥是 `${VAR}` 占位符** |
-| `skill-upload-to-git/scripts/sync_mcp_template.py` | 双向同步：`export` 从数据库生成模板，`apply` 从模板回填数据库 |
+| `.tools/sync_mcp_template.py` | 双向同步：`export` 从数据库生成模板，`apply` 从模板回填数据库 |
 
 ## 日常用法（本机改了 MCP 之后）
 
 在仓库根执行：
 
 ```bash
-python skill-upload-to-git/scripts/sync_mcp_template.py export
+python .tools/sync_mcp_template.py export
 ```
 
 把数据库现状重新导出成模板（密钥自动脱敏）。检查 diff 后提交到 git。
@@ -37,8 +37,8 @@ python skill-upload-to-git/scripts/sync_mcp_template.py export
 4. 回填（在仓库根执行）：
 
 ```bash
-python skill-upload-to-git/scripts/sync_mcp_template.py apply --db <新机>/.cc-switch/cc-switch.db --dry-run
-python skill-upload-to-git/scripts/sync_mcp_template.py apply --db <新机>/.cc-switch/cc-switch.db
+python .tools/sync_mcp_template.py apply --db <新机>/.cc-switch/cc-switch.db --dry-run
+python .tools/sync_mcp_template.py apply --db <新机>/.cc-switch/cc-switch.db
 ```
 
 `apply` 做的是：读模板 → 用本机环境变量填占位符 → 写回数据库的 `server_config` 与启用开关。密钥来源优先级：**环境变量 > 本机数据库现有值**，所以在本机直接 `apply` 不会丢已配好的 token。

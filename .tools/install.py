@@ -5,8 +5,8 @@
   1. git clone <仓库> 到任意位置
   2. 装好 CC Switch，在里面「添加仓库」指向本仓库（分支 main，skills 路径留空），
      再从仓库把 skill 安装到需要的 agent —— 这一步让 CC 记住来源，之后才能「检查更新」
-  3. python skill-upload-to-git/scripts/install.py --dry-run   # 先看会做什么
-  4. python skill-upload-to-git/scripts/install.py             # 回填 MCP 配置
+  3. python .tools/install.py --dry-run   # 先看会做什么
+  4. python .tools/install.py             # 回填 MCP 配置
   5. 重启会话 / 重连 MCP
 
 本脚本做三件事：
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPT_DIR.parents[1]
+REPO_ROOT = SCRIPT_DIR.parent
 CC_SKILLS = Path.home() / ".cc-switch" / "skills"
 CC_DB = Path.home() / ".cc-switch" / "cc-switch.db"
 TEMPLATE = REPO_ROOT / ".mcp-servers" / "mcp.template.json"

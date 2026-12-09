@@ -28,7 +28,7 @@ from datetime import date
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPT_DIR.parents[1]
+REPO_ROOT = SCRIPT_DIR.parent
 REGISTRY = REPO_ROOT / ".upstream.json"
 MCP_JSON = Path.home() / ".workbuddy" / "mcp.json"
 

@@ -25,8 +25,7 @@ from pathlib import Path
 DEFAULT_DB = " ~/.cc-switch/cc-switch.db".strip()
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-SKILL_DIR = SCRIPT_DIR.parent
-REPO_ROOT = SKILL_DIR.parent
+REPO_ROOT = SCRIPT_DIR.parent
 
 
 def default_template() -> str:
@@ -36,7 +35,7 @@ def default_template() -> str:
     仓库根路径，让报错信息指向正确的位置。
     """
     for cand in (REPO_ROOT / ".mcp-servers" / "mcp.template.json",
-                 SKILL_DIR / "mcp.template.json"):
+                 REPO_ROOT / "skill-upload-to-git" / "mcp.template.json"):
         if cand.exists():
             return str(cand)
     return str(REPO_ROOT / ".mcp-servers" / "mcp.template.json")

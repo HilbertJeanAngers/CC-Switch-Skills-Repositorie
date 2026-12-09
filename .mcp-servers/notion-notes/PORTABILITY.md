@@ -113,10 +113,10 @@ Notion 能力由本目录的 notion-notes 独占提供（大脑）；`notion-cou
 
 **不再有"反向分发"这一步**（2026-12-09）：原来会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/` 的 `sync_skills.py` 已删除——CC Switch 现在自己从 git 仓库拉 skill，脚本覆盖会污染它的哈希校验。MCP 代码只认 `main` 分支的 raw URL，本机不需要任何副本。
 
-**日常改完怎么发布**：用 `skill-upload-to-git/scripts/publish_mcp.py`，一条命令完成 add/commit/push + 远端校验 + （模板有变动时）CC 数据库回填：
+**日常改完怎么发布**：用 `.tools/publish_mcp.py`，一条命令完成 add/commit/push + 远端校验 + （模板有变动时）CC 数据库回填：
 
 ```
-python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/publish_mcp.py" -m "fix: 说明改了什么"
+python "D:/My_Program/Ai Work_Space/My Skills/.tools/publish_mcp.py" -m "fix: 说明改了什么"
 ```
 
 ## 关闭代理后的连通性修复（2026-12-09）

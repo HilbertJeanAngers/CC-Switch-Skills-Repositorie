@@ -2,7 +2,7 @@
   "_meta": {
     "purpose": "第三方 skill 的上游登记表。本仓库是唯一真相源，这里记录哪些目录来自外部、以及跟到哪个版本。",
     "policy": "纯镜像：sync_upstream.py 用上游内容整体覆盖本地副本，不做三路合并。要定制就不要放进这里，改为自建 skill。",
-    "usage": "python skill-upload-to-git/scripts/sync_upstream.py --check   # 只看有没有新版\npython skill-upload-to-git/scripts/sync_upstream.py --apply   # 拉新版覆盖并更新 synced_* 字段",
+    "usage": "python .tools/sync_upstream.py --check   # 只看有没有新版\npython .tools/sync_upstream.py --apply   # 拉新版覆盖并更新 synced_* 字段",
     "updated": "2026-12-09"
   },
   "skills": {

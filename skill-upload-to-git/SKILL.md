@@ -32,6 +32,7 @@ CC Switch 界面里 Source 列显示 `Local` 就是前者。转换方式是**从
 |---|---|
 | git 目标库 / 真相源 | `D:/My_Program/Ai Work_Space/My Skills/` |
 | CC Switch 源库（分发目标） | `C:/Users/123456/.cc-switch/skills/` |
+| 仓库级维护工具 | `<git 目标库>/.tools/`（不进 skill 目录，见下） |
 | MCP 代码真相源 | `<git 目标库>/.mcp-servers/` |
 | MCP 本地运行位置 | `C:/Users/123456/.mcp-servers/`（自写 MCP 已改为远程执行，此目录为空，**不要在此改文件**） |
 | 目标 git 仓库 | 读目标文件夹的 `git remote -v`（当前 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`） |
@@ -40,7 +41,19 @@ CC Switch 界面里 Source 列显示 `Local` 就是前者。转换方式是**从
 
 **skill 的分发只走 CC Switch**：脚本里不再有"把文件复制到 CC 源库"这个动作。CC 按内容哈希判断主副本是否被外部改动，任何绕过它的写入都会污染这个判断。
 
-### 脚本分工
+### 目录划分原则（重要）
+
+skill 目录里放什么，取决于文件服务谁：
+
+| 文件 | 服务对象 | 放哪 |
+|---|---|---|
+| `SKILL.md`、`references/`、`assets/` | agent 的说明书 | **skill 目录内**，跟着投影走 |
+| 任务运行时脚本（如 `windows-disk-cleanup/scripts/scan_disk.ps1`） | 目标机器的数据 | **skill 目录内**，投影后直接可跑 |
+| 仓库维护工具（发布、同步、上游跟进） | **git 仓库本身** | **仓库根 `.tools/`**，不进 skill |
+
+仓库维护工具依赖 `.git`、`.upstream.json`、`.mcp-servers/` 这些**仓库根兄弟文件**，而它们不属于任何 skill，永远不会被投影。所以这类脚本放进 skill 目录只有一个结果：投影到 agent 后缺依赖、跑不了，还会把自己的位置误当成仓库根。此前 4 个脚本就是这样放错的，2026-12-09 已移到 `.tools/`。
+
+### 脚本分工（都在 `<git 目标库>/.tools/`）
 
 | 脚本 | 作用 |
 |---|---|
@@ -48,6 +61,8 @@ CC Switch 界面里 Source 列显示 `Local` 就是前者。转换方式是**从
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 |
 | `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） |
 | `install.py` | 换新电脑：环境检查 + MCP 回填 + 报告 skill 安置状态 |
+
+四个脚本都用 `SCRIPT_DIR.parent` 定位仓库根，**必须在仓库内执行**；`cc-switch.db` 是唯一的外部依赖。不要复制到别处跑。
 
 ## 改完 MCP 推到 git（一键发布）
 
@@ -68,7 +83,7 @@ git 里的 `server.py` **就是正在跑的那一份**——客户端每次启�
 ### 一条命令发布
 
 ```bash
-python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/publish_mcp.py" -m "<改了什么>"
+python "D:/My_Program/Ai Work_Space/My Skills/.tools/publish_mcp.py" -m "<改了什么>"
 ```
 
 `publish_mcp.py` 会依次完成四件事：
@@ -127,9 +142,9 @@ uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skil
 ### 用法
 
 ```bash
-python skill-upload-to-git/scripts/sync_upstream.py --check           # 只看有没有新版
-python skill-upload-to-git/scripts/sync_upstream.py --apply --dry-run # 下载并列文件差异
-python skill-upload-to-git/scripts/sync_upstream.py --apply           # 覆盖并更新登记表
+python .tools/sync_upstream.py --check           # 只看有没有新版
+python .tools/sync_upstream.py --apply --dry-run # 下载并列文件差异
+python .tools/sync_upstream.py --apply           # 覆盖并更新登记表
 ```
 
 `--apply` 覆盖前会检查目标目录在 git 里是否干净，有未提交改动默认拒绝执行（防止吞掉你的修改），确认要丢再加 `--force`。`--only <name>` 只处理一个。
@@ -153,7 +168,7 @@ rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository 
 
 ## 换新电脑：一键移植
 
-已推送的仓库就是全部资产：skill 目录、`.mcp-servers/mcp.template.json`、`.upstream.json`。MCP 代码不用搬——客户端从 `main` 的 raw URL 自拉。
+已推送的仓库就是全部资产：skill 目录、`.tools/`（维护脚本）、`.mcp-servers/mcp.template.json`、`.upstream.json`。MCP 代码不用搬——客户端从 `main` 的 raw URL 自拉。
 
 ```bash
 git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git "D:/My_Program/Ai Work_Space/My Skills"
@@ -164,9 +179,9 @@ git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git 
 接着回填 MCP 配置：
 
 ```bash
-cd "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts"
-python install.py --dry-run    # 先看会做什么
-python install.py              # 执行
+cd "D:/My_Program/Ai Work_Space/My Skills"
+python .tools/install.py --dry-run    # 先看会做什么
+python .tools/install.py              # 执行
 ```
 
 `install.py` 依次做三件事：

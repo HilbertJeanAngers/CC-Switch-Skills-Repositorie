@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_REPO = SCRIPT_DIR.parents[1]
+DEFAULT_REPO = SCRIPT_DIR.parent
 DEFAULT_DB = Path("C:/Users/123456/.cc-switch/cc-switch.db")
 MCP_DIR = ".mcp-servers"
 TEMPLATE_REL = ".mcp-servers/mcp.template.json"
