@@ -192,6 +192,8 @@ uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Swi
 
 先加 `--dry-run` 可以只看不写。脚本检测到本机没有 `.git`，会自动把模板来源切到远端 raw URL，然后只做两件事：报缺哪些环境变量、把模板写进本机 `cc-switch.db`。
 
+脚本是**单文件自包含**的（回填逻辑内联，不再下载第二个脚本）。这一点是刻意的：链式下载经过代理/缓存时可能拿到旧版本，而"其他机器"恰恰最容易中招——本机实测代理返回过 8823 字节的旧文件。
+
 `--system-certs` 是必须的：本机证书链里有中间证书，uv 自带的 rustls 不认，不加会报 `invalid peer certificate: UnknownIssuer`。没有 uv 的话用 curl 等价写法：
 
 ```bash
