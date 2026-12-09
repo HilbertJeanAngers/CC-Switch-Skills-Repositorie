@@ -1,21 +1,32 @@
 ---
 name: skill-upload-to-git
-description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 仓库，以及跟进第三方 skill 上游版本、换新电脑一键移植。用于用户说"同步 skill 到仓库""把 skill 上传 git""复刻 skill 库""更新 skill 仓库""改完 MCP 推送到 git""发布 MCP""MCP 改完推上去""修改 MCP 后同步 git""第三方 skill 跟上游更新""把别人的 skill 放进来""换电脑移植 skill""迁移 skill 库"等场景。默认源为 CC Switch 的 skill 库，默认目标为 D:\My_Program\Ai Work_Space\My Skills。
+description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 仓库，以及跟进第三方 skill 上游版本、换新电脑一键移植、把 CC Switch 的 skill 绑定成 git 仓库来源。用于用户说"同步 skill 到仓库""把 skill 上传 git""复刻 skill 库""更新 skill 仓库""改完 MCP 推送到 git""发布 MCP""MCP 改完推上去""修改 MCP 后同步 git""第三方 skill 跟上游更新""把别人的 skill 放进来""换电脑移植 skill""迁移 skill 库""CC 里 skill 显示本地怎么办"等场景。默认源为 CC Switch 的 skill 库，默认目标为 D:\My_Program\Ai Work_Space\My Skills。
 ---
 
 # Skill / MCP 上传 Git 仓库
 
-以 git 目标库为唯一编辑起点和真相源：所有 skill / MCP 的修改都直接改 `D:/My_Program/Ai Work_Space/My Skills/`，先提交推送到 git，再**反向分发**到 CC Switch 源库，最后由用户在 CC Switch 里勾选哪些 agent 使用。核心是**git 为真相源 → 推送验证指针 → 反向分发到 CC → 用户勾选投影**。同名文件用源（新版）逐文件覆盖，目标独有的脚本/参考文档保留。
+以 git 目标库为唯一编辑起点和真相源：所有 skill / MCP 的修改都直接改 `D:/My_Program/Ai Work_Space/My Skills/`，提交推送到 git 后，由 **CC Switch 自己从仓库拉更新**（2026-12-09 起，11 个 skill 已全部绑定到 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`）。核心是**git 为真相源 → 推送验证指针 → CC 里点「检查更新 / 更新」→ 用户勾选投影**。
+
+`sync_skills.py` 的常规分发职能**已退役**：CC Switch 现在自己管主副本并按哈希校验，脚本再去覆盖 `~/.cc-switch/skills/` 会被判成"本地被篡改"。它只保留两个应急用途（首次批量导入、CC 连不上仓库）。
 
 ## 三处角色（重要）
 
 | 库 | 角色 | 谁写它 |
 |---|---|---|
 | **git 目标库** `D:/My_Program/Ai Work_Space/My Skills/` | **唯一编辑起点 + 真相源**，所有 skill/MCP 先在这里改 | 用户/AI 直接改 |
-| **CC Switch 源库** `C:/Users/123456/.cc-switch/skills/` | 分发中枢，CC Switch 从这里按勾选投影到各 agent | 由 git 库反向同步过来 |
+| **CC Switch 源库** `C:/Users/123456/.cc-switch/skills/` | 分发中枢，**由 CC Switch 从 git 仓库拉取**（绑定仓库后不再由脚本写入） | CC Switch 自动拉 |
 | **各 agent 本地目录**（如 `~/.workbuddy/skills/`） | 投影产物，不直接改 | CC Switch 自动生成 |
 
-**流程方向**：git 目标库（编辑）→ git 仓库（提交推送）→ CC Switch 源库（反向分发）→ 用户在 CC Switch 勾选 → 投影到各 agent。**不要在 agent 本地目录或 CC 源库直接改文件**，下次分发会被覆盖。
+**流程方向**：git 目标库（编辑）→ 提交推送到 git 远端 → 在 CC Switch 点「检查更新」→「更新」拉取新版 → 用户勾选投影到各 agent。**不要在 agent 本地目录或 CC 源库直接改文件**，下次更新会被覆盖。
+
+### 判断某个 skill 是不是"真远端"
+
+看 `cc-switch.db` 的 `skills` 表：
+
+- `repo_owner` 为空、`id` 是 `local:<name>` → **本地导入**，CC 不知道它来自哪个仓库，无法检查更新
+- `repo_owner` = `HilbertJeanAngers`、`id` 是 `HilbertJeanAngers/CC-Switch-Skills-Repositorie:<name>` → **仓库来源**，可以检查更新
+
+CC Switch 界面里 Source 列显示 `Local` 就是前者。转换方式是**从仓库重装**，不是改数据库：UI 只认"安装"这个动作写的字段。重装前必须先卸载同名本地版，否则 CC 会静默跳过（`Skill directory '...' already exists, skipping`）。卸载会自动备份到 `~/.cc-switch/skill-backups/`。
 
 | 角色 | 路径 |
 |---|---|
@@ -27,13 +38,15 @@ description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 
 
 用户可覆盖源/目标。CC Switch 登记的 skill 仓库列表在 `C:/Users/123456/.cc-switch/cc-switch.db` 的 `skill_repos` 表（含 owner/name/branch/host）。
 
-`sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组（自写 MCP 走远程拉取，反向分发时**一律加**）。默认方向仍是 CC→git（兼容旧用法）；**新流程反向分发时显式指定 `--source`/`--target`**。
+`sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组（自写 MCP 走远程拉取，反向分发时**一律加**）。默认方向仍是 CC→git（兼容旧用法）。
+
+**但这个脚本现在只用于应急**，常规改动不要跑它——CC 源库由 CC Switch 从仓库拉，脚本覆盖会干扰它的哈希比对。
 
 ### 脚本分工
 
 | 脚本 | 作用 |
 |---|---|
-| `sync_skills.py` | skill 组同步（git 真相源 ↔ CC 源库），`--no-mcp` 关掉 MCP 组 |
+| `sync_skills.py` | **应急**：skill 组批量复制（首次导入 / CC 拉不到仓库时）。常规更新不用 |
 | `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 |
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 |
 | `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） |
@@ -155,9 +168,11 @@ python install.py              # 执行
 `install.py` 依次做四件事：
 
 1. 环境检查（git 仓库、CC 目录、数据库、模板 `required_env` 里缺哪些变量）
-2. skill 组反向分发到 CC Switch 源库（`sync_skills.py --no-mcp`）
+2. 备选：skill 组复制到 CC Switch 源库（`sync_skills.py --no-mcp`，只在 CC 拉不到仓库时用；正常路径是在 CC 里加仓库后从仓库安装）
 3. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
 4. 列出还需要你在 CC Switch 里勾选的 skill
+
+**新机推荐路径**：`git clone` → 在 CC Switch 加仓库 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`（分支 main、skills 路径留空）→ 从仓库逐个安装并勾选 agent → 跑 `install.py` 只做 MCP 回填与环境检查。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
 
 ### 仍需人工的三件
 
@@ -196,31 +211,29 @@ git ls-remote origin refs/heads/main
 git rev-parse HEAD
 ```
 
-### 4. 反向分发到 CC Switch 源库
+### 4. 在 CC Switch 里拉取新版
 
-git 推送成功后，把 git 目标库的 **skill 组**反向同步到 CC Switch 源库。先 dry-run 看差异，再去掉 `--dry-run` 执行：
+git 推送成功后，**由用户在 CC Switch 界面点一次更新**，不要跑 `sync_skills.py`：
 
-```bash
-python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/sync_skills.py" \
-  --source "D:/My_Program/Ai Work_Space/My Skills" \
-  --target "C:/Users/123456/.cc-switch/skills" \
-  --no-mcp \
-  --dry-run
-```
+1. CC Switch → 左侧栏 `Skills` → 顶部 `已安装`
+2. 页头点 **「检查更新」**（按内容哈希比对远端，只提示有变化的）
+3. 有更新就点 **「更新」**，CC 重新下载并投影到已勾选的 agent
 
-**自写 MCP 不需要分发**（它由客户端从 `main` 远程拉取），所以务必加 `--no-mcp`。不加的话 MCP 组会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，把已删除的本地目录重新建出来，然后你以为它还在生效。
+**为什么不用脚本了**：CC 现在按哈希判断本地副本是否被改过。用 `sync_skills.py` 覆盖 `~/.cc-switch/skills/` 会让它把文件判成"本地被篡改"，之后「检查更新」的行为就不可信了。脚本只在两种情况下用：新机首次批量导入，或 CC 拉不到仓库时应急。
 
-三组差异规则同前：**缺失复制 / 独有保留 / 同名逐文件覆盖同名文件**（`--keep-target` 可反向保留目标旧版）。这一步完成后，**不要**再手动改 `~/.workbuddy/skills/` 等 agent 本地目录。
+**自写 MCP 不需要这一步**（客户端从 `main` 的 raw URL 自拉），所以任何应急分发都要加 `--no-mcp`，否则 MCP 组会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，把已删除的目录重建出来，让你以为它还在本地生效。
 
 若只改了 MCP 配置（模板），还要把模板回填到 CC 数据库：见 `MCP_TEMPLATE.md`（用 `publish_mcp.py` 发布时会自动做）。
 
 ### 5. 用户在 CC Switch 勾选
 
-分发到 CC 源库后，由用户在 CC Switch 界面勾选哪些 skill / MCP 给哪些 agent 用，CC Switch 自动投影到各 agent 本地配置。这一步是用户操作，AI 不代替。
+更新拉下来后，CC 会投影到**之前已勾选**的 agent；要新增或取消某个 agent，在 CC 里勾/取消勾即可。这一步是用户操作，AI 不代替。
+
+注意：从本地重装成仓库来源时，`enabled_*` 开关会**按那次安装的勾选重置**，之前开着的可能被关掉。装完顺手核一遍各 agent 的开关状态。
 
 ### 6. 报告
 
-说清楚：改了哪些文件、提交了什么、远端指针是否一致、是否已分发到 CC 源库。
+说清楚：改了哪些文件、提交了什么、远端指针是否一致、提醒用户去 CC 点「检查更新」。**不要**声称"已分发"——分发现在是用户在 CC 里的一次点击。
 
 ## 幂等原则
 
