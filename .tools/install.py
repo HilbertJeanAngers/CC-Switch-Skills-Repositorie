@@ -17,17 +17,21 @@ CC-Switch-Skills-Repositorie/main/.tools/install.py
   - 环境检查：CC 数据库在不在、模板 required_env 里缺哪些变量
   - MCP 配置回填 cc-switch.db（模板 -> 数据库，密钥从本机环境变量读）
 
+本脚本刻意做成**单文件自包含**：回填逻辑内联在这里，不再去下载
+sync_mcp_template.py。原因是链式下载过一个中间层代理/缓存就可能拿到旧版本，
+而"其他机器"恰恰是最容易出这种问题的地方。
+
 skill 不在这个脚本的职责里：CC Switch 自己从仓库拉，脚本覆盖会和它的哈希
 校验冲突。MCP 代码也不用安置——客户端从 raw URL 自拉，本机不留副本。
 """
 
 import argparse
+import copy
 import json
 import os
+import re
 import sqlite3
-import subprocess
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -39,7 +43,13 @@ CC_DB = Path.home() / ".cc-switch" / "cc-switch.db"
 RAW_BASE = ("https://raw.githubusercontent.com/"
             "HilbertJeanAngers/CC-Switch-Skills-Repositorie/main")
 RAW_TEMPLATE = RAW_BASE + "/.mcp-servers/mcp.template.json"
-RAW_HELPER = RAW_BASE + "/.tools/sync_mcp_template.py"
+
+AGENTS = [
+    "claude", "codex", "gemini", "grokbuild", "opencode", "hermes", "mcode",
+    "pi", "agy", "kimi", "omp", "dsh", "copilot", "workbuddy",
+]
+MANAGED_BY_AGENT = {"node_repl"}
+PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 
 
 def ok(msg):
@@ -58,14 +68,12 @@ def is_url(s) -> bool:
     return isinstance(s, str) and s.startswith(("http://", "https://"))
 
 
-def fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return r.read()
-
-
 def read_text_any(src) -> str:
+    """本地路径或 URL 都能读。"""
     if is_url(src):
-        return fetch(str(src)).decode("utf-8")
+        req = urllib.request.Request(str(src), headers={"User-Agent": "install.py"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read().decode("utf-8")
     return Path(src).read_text(encoding="utf-8")
 
 
@@ -74,31 +82,113 @@ def local_mode(repo: Path) -> bool:
     return (repo / ".git").exists()
 
 
-def helper_script() -> Path | None:
-    """返回可执行的 sync_mcp_template.py 路径；远端模式下先下载到临时目录。"""
-    local = SCRIPT_DIR / "sync_mcp_template.py"
-    if local.exists():
-        return local
-    try:
-        data = fetch(RAW_HELPER)
-    except Exception as e:
-        bad(f"下载回填脚本失败：{e}")
-        return None
-    tmp = Path(tempfile.gettempdir()) / "sync_mcp_template.py"
-    tmp.write_bytes(data)
-    return tmp
+def read_rows(con):
+    rows = {}
+    for r in con.execute("select id, name, server_config, description from mcp_servers"):
+        d = dict(r)
+        try:
+            cfg = json.loads(d["server_config"])
+        except Exception:
+            cfg = {}
+        on = {}
+        for a in AGENTS:
+            try:
+                on[a] = bool(con.execute(
+                    f"select enabled_{a} from mcp_servers where id=?", (d["id"],)
+                ).fetchone()[0])
+            except Exception:
+                on[a] = False
+        rows[d["id"]] = {"name": d["name"], "config": cfg, "enabled": on,
+                         "description": d["description"]}
+    return rows
+
+
+def fill(obj, resolvers):
+    """递归替换 ${VAR}；返回 (结果, 缺失变量集合)。"""
+    missing = set()
+
+    def one(s):
+        def sub(m):
+            key = m.group(1)
+            val = resolvers.get(key)
+            if val not in (None, ""):
+                return str(val)
+            missing.add(key)
+            return m.group(0)
+        return PLACEHOLDER.sub(sub, s)
+
+    def walk(x):
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        if isinstance(x, str):
+            return one(x)
+        return x
+
+    return walk(obj), missing
+
+
+def apply_template(db_path: Path, doc: dict, dry_run: bool):
+    """把模板写进 cc-switch.db，返回 (rc, changed, skipped, missing_env)。"""
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    existing = read_rows(con)
+
+    resolvers = {"USERPROFILE": str(Path.home()).replace("\\", "/")}
+    for key in (doc.get("required_env") or {}):
+        val = os.environ.get(key)
+        if val:
+            resolvers[key] = val
+    # 本机数据库里已有的 token 作为后备，避免在配置好的机器上被清空
+    for item in existing.values():
+        text = json.dumps(item["config"], ensure_ascii=False)
+        m = re.search(r"(Bearer\s+)([A-Za-z0-9._\-]{8,})", text, re.I)
+        if m and "CONTEXT7_API_KEY" not in resolvers:
+            resolvers["CONTEXT7_API_KEY"] = m.group(2)
+
+    changed, skipped, missing_all = [], [], set()
+    for mid, item in (doc.get("mcp_servers") or {}).items():
+        if item.get("managed_by") == "agent" and mid not in existing:
+            skipped.append((mid, "agent 自管且本机不存在"))
+            continue
+        cfg, missing = fill(copy.deepcopy(item.get("config", {})), resolvers)
+        missing_all |= missing
+        if missing:
+            skipped.append((mid, "缺变量 " + ",".join(sorted(missing))))
+            continue
+        if mid not in existing:
+            skipped.append((mid, "本机 DB 无此 MCP，需先在 CC Switch 里添加"))
+            continue
+        if not dry_run:
+            con.execute("update mcp_servers set server_config=? where id=?",
+                        (json.dumps(cfg, ensure_ascii=False), mid))
+            for a in AGENTS:
+                if a in (item.get("enabled") or {}):
+                    con.execute(f"update mcp_servers set enabled_{a}=? where id=?",
+                                (1 if item["enabled"][a] else 0, mid))
+        changed.append(mid)
+    if not dry_run:
+        con.commit()
+    con.close()
+
+    print("dry-run" if dry_run else "applied")
+    print("  changed:", ", ".join(changed) if changed else "(none)")
+    for mid, why in skipped:
+        print("  skipped:", mid, "-", why)
+    if missing_all:
+        print("  需要设置的环境变量:", ", ".join(sorted(missing_all)))
+    return (2 if missing_all else 0), changed, skipped, missing_all
 
 
 def repo_skills(repo: Path) -> list[str]:
     if not repo.is_dir():
         return []
     return sorted(p.name for p in repo.iterdir()
-                  if p.is_dir() and not p.name.startswith(".")
-                  and (p / "SKILL.md").exists())
+                  if p.is_dir() and not p.name.startswith(".") and (p / "SKILL.md").exists())
 
 
-def cc_rows(db: Path) -> list[tuple[str, int, str | None]]:
-    """返回 [(name, enabled_workbuddy, repo_owner)]。"""
+def cc_rows(db: Path):
     try:
         con = sqlite3.connect(str(db))
         rows = con.execute(
@@ -163,9 +253,10 @@ def main():
         problems += 1
 
     print("\n=== 环境变量 ===")
+    doc = None
     try:
-        tpl = json.loads(read_text_any(template))
-        need = tpl.get("required_env") or {}
+        doc = json.loads(read_text_any(template))
+        need = doc.get("required_env") or {}
         missing = [k for k in need if not os.environ.get(k)]
         if missing:
             warn(f"以下变量还没设置，相关 MCP 会起不来：{', '.join(missing)}")
@@ -180,25 +271,15 @@ def main():
         problems += 1
 
     rc = 0
+    print("\n=== MCP 配置回填 ===")
     if args.skip_mcp:
-        print("\n=== MCP 配置回填 ===\n  已按 --skip-mcp 跳过")
+        print("  已按 --skip-mcp 跳过")
     elif not db.exists():
-        print("\n=== MCP 配置回填 ===\n  跳过：数据库不存在")
+        print("  跳过：数据库不存在")
+    elif doc is None:
+        print("  跳过：模板未取到")
     else:
-        print("\n=== MCP 配置回填 ===")
-        helper = helper_script()
-        if helper is None:
-            rc = 1
-        else:
-            mcp_args = ["apply", "--db", str(db), "--template", template]
-            if dry:
-                mcp_args.append("--dry-run")
-            r = subprocess.run([sys.executable, str(helper), *mcp_args])
-            rc = r.returncode
-            if rc == 0:
-                ok("MCP 配置回填完成")
-            else:
-                bad("MCP 配置回填有问题（上方有缺变量或跳过的条目）")
+        rc, _, _, _ = apply_template(db, doc, dry)
 
     print("\n=== skill 状态 ===")
     rows = cc_rows(db) if db.exists() else []
@@ -207,8 +288,7 @@ def main():
     else:
         from_repo = [n for n, _, owner in rows if owner]
         disabled = [n for n, e, _ in rows if not e]
-        print(f"  已装 {len(rows)} 个，其中仓库来源 {len(from_repo)} 个"
-              f"（可「检查更新」）")
+        print(f"  已装 {len(rows)} 个，其中仓库来源 {len(from_repo)} 个（可「检查更新」）")
         if disabled:
             print(f"  没给 workbuddy 启用的：{', '.join(sorted(disabled))}")
             print("  处理：CC Switch → Skills → 已安装 → 打开 WorkBuddy 开关")
