@@ -1,7 +1,8 @@
 {
   "_meta": {
     "description": "MCP 配置真相模板。密钥一律为 ${VAR} 占位符，禁止填写真实值。",
-    "sync": "python sync_mcp_template.py export|apply",
+    "sync": "python .tools/sync_mcp_template.py export|apply",
+    "install": "python .tools/install.py  (其他机器：uv run --system-certs <raw 的 .tools/install.py>)",
     "exported_at": "2026-11-23T13:50:52+08:00",
     "cc_switch_role": "切换器：保留各 agent 启用开关；配置内容以本模板为准"
   },
