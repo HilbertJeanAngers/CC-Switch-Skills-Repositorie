@@ -22,28 +22,24 @@ description: 把 skill 库 / MCP 服务端代码复刻、同步、发布到 git 
 | git 目标库 / 真相源 | `D:/My_Program/Ai Work_Space/My Skills/` |
 | CC Switch 源库（分发目标） | `C:/Users/123456/.cc-switch/skills/` |
 | MCP 代码真相源 | `<git 目标库>/.mcp-servers/` |
-| MCP 本地运行位置 | `C:/Users/123456/.mcp-servers/`（**仅本地执行型 MCP 才需要**；当前 notion-notes 已改为远程执行，此目录为空） |
+| MCP 本地运行位置 | `C:/Users/123456/.mcp-servers/`（自写 MCP 已改为远程执行，此目录为空，**不要在此改文件**） |
 | 目标 git 仓库 | 读目标文件夹的 `git remote -v`（当前 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`） |
 
 用户可覆盖源/目标。CC Switch 登记的 skill 仓库列表在 `C:/Users/123456/.cc-switch/cc-switch.db` 的 `skill_repos` 表（含 owner/name/branch/host）。
 
-`sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组，`--mcp-source` 改 MCP 源、`--mcp-target` 改 MCP 目标。默认方向仍是 CC→git（兼容旧用法）；**新流程反向分发时显式指定 `--source`/`--target`，并加 `--no-mcp`**（`--mcp-source`/`--mcp-target` 只有本地执行型 MCP 才用）。
+`sync_skills.py` 一次跑两组同步：**skill 组**（源根目录 → 目标根目录）和 **mcp 组**（MCP 源 → MCP 目标）。两组用同一套「缺失复制 / 独有保留 / 同名逐文件覆盖」规则，MCP 组额外忽略 `__pycache__` 和 `*.pyc`。`--no-mcp` 可关闭 MCP 组（自写 MCP 走远程拉取，反向分发时**一律加**）。默认方向仍是 CC→git（兼容旧用法）；**新流程反向分发时显式指定 `--source`/`--target`**。
 
 ## 改完 MCP 推到 git（一键发布）
 
-触发场景：用户说"改完 MCP 推上去""发布 MCP""把 MCP 改动同步到 git"，或本次改动涉及 `.mcp-servers/` 下任何文件。
+触发场景：用户说"改完 MCP 推上去""发布 MCP""把 MCP 改动同步到 git"。
 
-### 先判断这个 MCP 属于哪一类
+### 只管自己写的 MCP
 
-| 类型 | 启动方式 | 本地有代码副本吗 | 改完怎么发布 |
-|---|---|---|---|
-| **远程执行型** | `uv run <GitHub raw URL>` | **没有** | 改真相源 → push 即发布，**不需要分发** |
-| **包管理器现拉型** | `npx -y <包名>` / `uvx <包名>` | 没有，代码在 npm / PyPI | 不在本库，**无需操作** |
-| **本地执行型** | `uv run python <本地路径>` | 有 | push 后还要分发到 `~/.mcp-servers/` |
+本流程**只负责自己写的 MCP**——当前就是 `notion-notes`，代码在 `.mcp-servers/notion-notes/`。
 
-当前清单：`notion-notes`（远程执行型）、`rea`（npx 现拉）、`mysql-*` / `context7` / `node_repl`（现拉）。**目前只有 notion-notes 有自己写的代码需要发布。**
+其余用 `npx` / `uvx` 现拉别人包的 MCP（`rea`、`mysql-*`、`context7`、`node_repl`），代码在 npm 或 PyPI，不在本库，**不用管，也不要往这里挂**。
 
-### 远程执行型没有"本地同步"这一步
+### 没有"本地同步"这一步
 
 git 里的 `server.py` **就是正在跑的那一份**——客户端每次启动 MCP 时从 `main` 分支拉取。所以要改就直接改真相源，改完 push 就是发布，中间不存在"本地副本 → 同步到 git"的动作。
 
@@ -66,9 +62,9 @@ python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/publis
 
 退出码：`0` 成功 / `1` 失败 / `2` 无改动（幂等，无改动时不要重复提交）。
 
-### 发布前先本地验证
+### 发布前先验证
 
-远程执行型也能离线测——直接跑真相源那个文件，不必等 push：
+不用等 push——直接跑真相源那个文件就能测，离线、秒起：
 
 ```bash
 uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skills/.mcp-servers/notion-notes/server.py"
@@ -78,7 +74,7 @@ uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skil
 
 ### 发布后
 
-远程执行型需**重启会话或重连 MCP** 才生效：客户端只在启动时拉 `main`，不会热替换正在跑的进程。这一步不完成，用户会以为"推了没生效"。
+要**重启会话或重连 MCP** 才生效：客户端只在启动时拉 `main`，不会热替换正在跑的进程。这一步不完成，用户会以为"推了没生效"。
 
 **注意**：远程模式依赖仓库公开。若把仓库改为私有，`uv run <raw URL>` 将因鉴权失败而无法启动 MCP——留在此模式就不要私有化。
 
@@ -121,9 +117,7 @@ python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/sync_s
   --dry-run
 ```
 
-**当前所有 MCP 都不需要分发**（notion-notes 远程执行、其余为 npm/PyPI 现拉），所以务必加 `--no-mcp`。不加的话 MCP 组会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，把已删除的本地目录重新建出来，然后你以为它还在生效。
-
-只有出现**本地执行型 MCP**时，才去掉 `--no-mcp` 并显式指定 `--mcp-source` / `--mcp-target`。
+**自写 MCP 不需要分发**（它由客户端从 `main` 远程拉取），所以务必加 `--no-mcp`。不加的话 MCP 组会把 `.mcp-servers/*` 复制回 `~/.mcp-servers/`，把已删除的本地目录重新建出来，然后你以为它还在生效。
 
 三组差异规则同前：**缺失复制 / 独有保留 / 同名逐文件覆盖同名文件**（`--keep-target` 可反向保留目标旧版）。这一步完成后，**不要**再手动改 `~/.workbuddy/skills/` 等 agent 本地目录。
 
