@@ -125,4 +125,33 @@ python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/sync_s
 python "D:/My_Program/Ai Work_Space/My Skills/skill-upload-to-git/scripts/publish_mcp.py" -m "fix: 说明改了什么"
 ```
 
+## 关闭代理后的连通性修复（2026-12-09）
+
+关掉本地代理（Clash 7890）后 `notion_search` 全线失败，实测定位到两个独立原因，都已修掉。
+
+**原因一：`api.notion.com` 有一个坏节点，Windows 恰好选中了它**
+
+该域名解析到 `208.103.161.1 / .2 / .17`。其中 `.1` **接受 TCP 连接、在 TLS 握手阶段直接 RST**：
+
+| 目标 | 结果 |
+|---|---|
+| `.1` | 连续 3 次 `ConnectionResetError` |
+| `.2` | 连续 3 次 TLS 1.3 握手成功，带 token 请求返回 `200` |
+| `.17` | 同上，`200` |
+
+`urllib.request.urlopen` → `socket.create_connection()` 只要第一个地址 TCP 连上就认为成功，不会换地址重试，TLS 失败即整体失败。curl 反而通，因为它自己会重试其它节点。
+
+**修法**：`server.py` 新增 `urlopen_retry(req, timeout)` —— 先正常请求，失败则解析出所有 IPv4 地址，逐个用「临时固定 `getaddrinfo` 到单一地址」的方式重试，证书仍按原域名校验。`api()` 与 `notion_download_image()` 都改走它。`HTTPError`（4xx/5xx）仍原样抛出，交由原有错误处理。
+
+**原因二：宿主注入的代理端口是死的，且每次会话都换**
+
+本机环境被注入 `https_proxy=http://127.0.0.1:<随机端口>`（观测到 `55698`、`52211`、`59913`），该端口上没有真实代理在监听，MCP 子进程继承后所有外呼都失败。
+
+**修法**：`mcp.json` 与模板的 `env` 增加 `NO_PROXY=*` / `no_proxy=*`，让 urllib 与 uv 都绕过该注入代理。
+
+**验证（2026-12-09，代理全关）**：在 env 中**故意保留**死代理的情况下，按 `mcp.json` 的 `env` 拉起本地源码 —— `initialize` OK、`notion_search` 返回真实页面、总耗时 2.4 秒。
+
+**结论**：这两处修好后，notion-notes **不再依赖任何本地代理**；开代理也不会冲突（`NO_PROXY=*` 让请求始终直连）。
+
+
 

@@ -244,19 +244,21 @@
     "notion-notes": {
       "config": {
         "type": "stdio",
-      "command": "uv",
-      "args": [
-        "run",
-        "--with",
-        "mcp>=2",
-        "--with",
-        "Pillow",
-        "https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.mcp-servers/notion-notes/server.py"
-      ],
-      "env": {
-        "UV_SYSTEM_CERTS": "1"
-      },
-      "description": "通用 Notion 笔记工具集：搜索/读取页面、图片补注释、知识库重建、备份恢复"
+        "command": "uv",
+        "args": [
+          "run",
+          "--with",
+          "mcp>=2",
+          "--with",
+          "Pillow",
+          "https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.mcp-servers/notion-notes/server.py"
+        ],
+        "env": {
+          "UV_SYSTEM_CERTS": "1",
+          "NO_PROXY": "*",
+          "no_proxy": "*"
+        },
+        "description": "通用 Notion 笔记工具集：搜索/读取页面、图片补注释、知识库重建、备份恢复"
       },
       "enabled": {
         "claude": false,

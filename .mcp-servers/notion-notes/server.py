@@ -14,7 +14,9 @@ import os
 import sys
 import json
 import copy
+import socket
 import urllib.request
+import urllib.parse
 import urllib.error
 from PIL import Image, ImageDraw, ImageFont
 
@@ -61,6 +63,73 @@ def get_token():
     raise RuntimeError("未找到 NOTION_TOKEN：请在 MCP 客户端 env 中传入，或设置用户级环境变量。")
 
 
+# ---------- 网络：解析地址回退 ----------
+# 背景：api.notion.com 解析到 3 个 IP，其中个别节点"接受 TCP 但 TLS 握手直接 RST"。
+# Windows 的 socket.create_connection 只要 TCP 连上就认为成功，不会换地址，
+# 于是 urlopen 第一次撞上坏节点就整体失败。此处在失败后逐个换解析地址重试。
+_NET_TIMEOUT = (socket.timeout, TimeoutError)
+
+
+def _host_of(url):
+    try:
+        return urllib.parse.urlsplit(url).hostname
+    except Exception:
+        return None
+
+
+def _addr_candidates(host, port=443):
+    out, seen = [], set()
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except Exception:
+        return out
+    for fam, typ, proto, _, sa in infos:
+        ip = sa[0]
+        if ip in seen:
+            continue
+        seen.add(ip)
+        out.append((fam, typ, proto, "", (ip, port)))
+    return out
+
+
+def _urlopen_pinned(req, timeout, addrinfo):
+    """临时把 getaddrinfo 固定到单个地址再请求，证书仍按原域名校验。"""
+    host = _host_of(req.full_url)
+    orig = socket.getaddrinfo
+
+    def patched(h, p, *a, **kw):
+        if h == host and p == 443:
+            return addrinfo
+        return orig(h, p, *a, **kw)
+
+    socket.getaddrinfo = patched
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    finally:
+        socket.getaddrinfo = orig
+
+
+def urlopen_retry(req, timeout=40):
+    """正常请求 → 失败则换解析地址重试。HTTPError（4xx/5xx）照常抛出，由调用方处理。"""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        raise
+    except Exception as first_err:
+        host = _host_of(req.full_url)
+        last = first_err
+        if host:
+            for ai in _addr_candidates(host):
+                try:
+                    return _urlopen_pinned(req, timeout, [ai])
+                except urllib.error.HTTPError:
+                    raise
+                except Exception as e:
+                    last = e
+                    continue
+        raise last
+
+
 # ---------- 底层 API ----------
 def api(method, path, body=None, timeout=40):
     url = BASE + path
@@ -72,7 +141,7 @@ def api(method, path, body=None, timeout=40):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urlopen_retry(req, timeout=timeout) as resp:
             return True, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raw = e.read().decode("utf-8", "replace")
@@ -304,7 +373,7 @@ def notion_download_image(url: str, name: str = "") -> str:
     try:
         os.makedirs(IMG_DIR, exist_ok=True)
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=40) as r:
+        with urlopen_retry(req, timeout=40) as r:
             buf = r.read()
         safe = "".join(c for c in (name or "img") if c.isalnum() or c in "_-")[:40]
         path = os.path.join(IMG_DIR, safe + ".png")
