@@ -29,6 +29,10 @@ VERSION = "2022-06-28"
 BASE = "https://api.notion.com/v1"
 TMP = os.environ.get("TEMP", os.environ.get("TMP", "/tmp"))
 IMG_DIR = os.path.join(TMP, "mcp_notion_imgs")
+# STYLE.md 的仓库地址。远程执行模式下 __file__ 位于 uv 缓存目录，
+# 同目录没有 STYLE.md，需要从这里拉取（与 server.py 同源，改完 push 即生效）。
+STYLE_URL = ("https://raw.githubusercontent.com/HilbertJeanAngers/"
+             "CC-Switch-Skills-Repositorie/main/.mcp-servers/notion-notes/STYLE.md")
 
 server = MCPServer(
     name="notion-notes",
@@ -496,15 +500,30 @@ def notion_backup_page(page_ref: str, output_path: str = "") -> str:
 
 @server.tool()
 def notion_get_style_guide() -> str:
-    """返回注释/布局的权威风格规则（本 MCP 目录下的 STYLE.md，唯一来源）。
+    """返回注释/布局的权威风格规则（STYLE.md，唯一来源）。
     给图片补注释或整理笔记前先调用，确保风格一致（如一级标题必须折叠、标题不写废话后缀等）。
-    改风格：直接编辑返回的 source 所指文件，一次修改全局生效。"""
+    改风格：编辑本仓库的 STYLE.md 并 push 到 main，一次修改全局生效（远程模式每次现拉）。"""
+    # 1) 本地同目录：本地脚本运行 / 开发调试时生效
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "STYLE.md")
     if os.path.exists(p):
         with open(p, encoding="utf-8") as f:
             return json.dumps({"ok": True, "source": p.replace("\\", "/"), "content": f.read()},
                               ensure_ascii=False)
-    return json.dumps({"ok": False, "error": "未找到 STYLE.md：" + p.replace("\\", "/"),
+    # 2) 远程执行模式：__file__ 在 uv 缓存目录，同目录没有 STYLE.md，从仓库 main 拉取
+    err = ""
+    try:
+        req = urllib.request.Request(STYLE_URL, headers={"User-Agent": "notion-notes-mcp"})
+        with urlopen_retry(req, timeout=25) as resp:
+            text = resp.read().decode("utf-8")
+        if text.strip():
+            return json.dumps({"ok": True, "source": STYLE_URL, "content": text},
+                              ensure_ascii=False)
+        err = "拉到的内容为空"
+    except Exception as e:
+        err = str(e)
+    return json.dumps({"ok": False,
+                       "error": "未找到 STYLE.md：本地 " + p.replace("\\", "/")
+                                + " 不存在，远程拉取失败：" + err,
                        "hint": "默认风格：普通段落注释插在图前；一级标题用可折叠；标题只写知识点名。"},
                       ensure_ascii=False)
 
