@@ -27,18 +27,37 @@ DEFAULT_DB = " ~/.cc-switch/cc-switch.db".strip()
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 
+# 没有本地仓库的机器（例如只装了 CC Switch 并绑定仓库）走这里取模板。
+# 脚本本身也能被 `uv run <URL>` 直接执行，此时 REPO_ROOT 是临时目录，
+# 本地找不到模板就自动回退到远端，不需要 clone 仓库。
+RAW_BASE = ("https://raw.githubusercontent.com/"
+            "HilbertJeanAngers/CC-Switch-Skills-Repositorie/main")
+RAW_TEMPLATE = RAW_BASE + "/.mcp-servers/mcp.template.json"
+
+
+def is_url(s) -> bool:
+    return isinstance(s, str) and s.startswith(("http://", "https://"))
+
+
+def read_text_any(src) -> str:
+    """本地路径或 URL 都能读。"""
+    if is_url(src):
+        import urllib.request
+        with urllib.request.urlopen(str(src), timeout=30) as resp:
+            return resp.read().decode("utf-8")
+    return Path(src).read_text(encoding="utf-8")
+
 
 def default_template() -> str:
-    """模板真相在仓库根的 .mcp-servers/ 下。
+    """模板真相在仓库根的 .mcp-servers/ 下；本地没有就回退到远端 raw URL。
 
-    历史布局曾把模板放在 skill 目录内，这里做回退兼容；两处都没有时返回
-    仓库根路径，让报错信息指向正确的位置。
+    历史布局曾把模板放在 skill 目录内，这里做回退兼容。
     """
     for cand in (REPO_ROOT / ".mcp-servers" / "mcp.template.json",
                  REPO_ROOT / "skill-upload-to-git" / "mcp.template.json"):
         if cand.exists():
             return str(cand)
-    return str(REPO_ROOT / ".mcp-servers" / "mcp.template.json")
+    return RAW_TEMPLATE
 AGENTS = [
     "claude", "codex", "gemini", "grokbuild", "opencode", "hermes", "mcode",
     "pi", "agy", "kimi", "omp", "dsh", "copilot", "workbuddy",
@@ -187,7 +206,7 @@ def fill(obj, resolvers):
 
 
 def do_apply(db_path, template_path, dry_run, only=None):
-    doc = json.loads(template_path.read_text(encoding="utf-8"))
+    doc = json.loads(read_text_any(template_path))
     con = load_db(db_path)
     existing = read_rows(con)
 
@@ -252,14 +271,16 @@ def main():
     p.add_argument("--only", nargs="*", help="只处理指定 MCP id")
     args = p.parse_args()
     db = Path(os.path.expanduser(args.db))
-    tpl = Path(os.path.expanduser(args.template))
+    tpl = args.template if is_url(args.template) else Path(os.path.expanduser(args.template))
     if not db.exists():
         print("数据库不存在:", db); return 1
     if args.direction == "export":
+        if is_url(tpl):
+            print("export 需要写本地文件，--template 不能是 URL:", tpl); return 1
         n, out = do_export(db, tpl)
         print(f"exported {n} MCP -> {out}")
         return 0
-    if not tpl.exists():
+    if not is_url(tpl) and not tpl.exists():
         print("模板不存在:", tpl); return 1
     return do_apply(db, tpl, args.dry_run, set(args.only or []))
 

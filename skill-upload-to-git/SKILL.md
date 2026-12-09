@@ -55,14 +55,27 @@ skill 目录里放什么，取决于文件服务谁：
 
 ### 脚本分工（都在 `<git 目标库>/.tools/`）
 
-| 脚本 | 作用 |
-|---|---|
-| `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 |
-| `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 |
-| `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） |
-| `install.py` | 换新电脑：环境检查 + MCP 回填 + 报告 skill 安置状态 |
+| 脚本 | 作用 | 能否在无仓库的机器上跑 |
+|---|---|---|
+| `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 | ❌ 只能在维护机 |
+| `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） | ❌ 只能在维护机 |
+| `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 | ✅ 模板可传 URL |
+| `install.py` | 环境检查 + MCP 回填 + skill 安置状态 | ✅ 自动切远端模板 |
 
-四个脚本都用 `SCRIPT_DIR.parent` 定位仓库根，**必须在仓库内执行**；`cc-switch.db` 是唯一的外部依赖。不要复制到别处跑。
+前两个脚本操作的是仓库本身（commit / push / 改工作区文件），**必须在维护机执行**。后两个只读模板、只写本机 `cc-switch.db`，所以能在任意机器上跑——`install.py` 会自动判断：仓库根有 `.git` 就用本地模板，否则从 `main` 的 raw URL 取。
+
+## 两类机器：维护机 / 其他机器
+
+只需要记住一条分界线——**动作分两类，不是所有脚本都要在每台机器上跑**：
+
+| | 维护机（只有这一台） | 其他机器（任意台） |
+|---|---|---|
+| 有没有仓库 | 有，`D:/My_Program/Ai Work_Space/My Skills/` | **没有，不 clone** |
+| 改 skill / MCP | 在这里改，commit + push | 永远不改 |
+| 装 skill | — | CC Switch 绑仓库，从仓库安装 |
+| 装 MCP 配置 | 改完 push，本机跑 `publish_mcp.py` | 一条 `uv run <raw URL>` 命令 |
+
+**其他机器上不存在"同步仓库"这个动作**：skill 由 CC 从仓库拉，MCP 代码由客户端从 raw URL 拉，脚本从 raw URL 现跑。本机不需要任何仓库文件。
 
 ## 改完 MCP 推到 git（一键发布）
 
@@ -166,7 +179,31 @@ rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository 
 3. 跑 `sync_upstream.py --check` 确认版本对得上、差异为零
 4. 走下面的正常提交流程
 
-## 换新电脑：一键移植
+## 其他机器：不 clone 仓库也能用
+
+**目标机器上什么都不用下载**。装好 CC Switch 后：
+
+1. **装 skill**：CC Switch → 添加仓库 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`（分支 `main`，skills 路径留空）→ 从仓库逐个安装并勾选 agent。skill 从此可「检查更新」。
+2. **回填 MCP 配置**（唯一需要跑命令的一步）：
+
+```bash
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
+```
+
+先加 `--dry-run` 可以只看不写。脚本检测到本机没有 `.git`，会自动把模板来源切到远端 raw URL，然后只做两件事：报缺哪些环境变量、把模板写进本机 `cc-switch.db`。
+
+`--system-certs` 是必须的：本机证书链里有中间证书，uv 自带的 rustls 不认，不加会报 `invalid peer certificate: UnknownIssuer`。没有 uv 的话用 curl 等价写法：
+
+```bash
+curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py -o /tmp/install.py && python /tmp/install.py
+```
+
+3. **设环境变量**：脚本会列出缺哪些（`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*`），设完再跑一次让它写进数据库。
+4. **重启会话**：MCP 只在启动时拉取，不热替换运行中的进程。
+
+前提：先打开一次 CC Switch 让它生成 `cc-switch.db`，否则脚本会提示"数据库不存在"。
+
+## 维护机：自己这台有仓库
 
 已推送的仓库就是全部资产：skill 目录、`.tools/`（维护脚本）、`.mcp-servers/mcp.template.json`、`.upstream.json`。MCP 代码不用搬——客户端从 `main` 的 raw URL 自拉。
 
@@ -176,7 +213,7 @@ git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git 
 
 然后在 CC Switch 里「添加仓库」指向本仓库（分支 `main`、skills 路径留空），从仓库逐个安装并勾选 agent。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
 
-接着回填 MCP 配置：
+接着回填 MCP 配置（本地模板优先，不联网）：
 
 ```bash
 cd "D:/My_Program/Ai Work_Space/My Skills"
@@ -186,9 +223,9 @@ python .tools/install.py              # 执行
 
 `install.py` 依次做三件事：
 
-1. 环境检查（git 仓库、CC 数据库、模板 `required_env` 里缺哪些变量）
+1. 环境检查（`cc-switch.db` 是否就位、模板 `required_env` 里缺哪些变量）
 2. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
-3. 报告 skill 安置状态：仓库里有但没安装的、装了但没给 workbuddy 启用的、已是仓库来源的有几个
+3. 报告 skill 安置状态：装了几个、几个是仓库来源、哪些没给 workbuddy 启用
 
 ### 仍需人工的三件
 
