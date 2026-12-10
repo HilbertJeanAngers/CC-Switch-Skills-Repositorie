@@ -87,6 +87,8 @@ MCP 客户端只在启动时拉取，运行中的进程不会热替换。
 
 维护机 = 有 clone 的仓库、跑 `python .tools/install.py` 的那台。
 （下文命令统一写 `python`；若你的解释器由 uv 管理，前面加 `uv run` 即可。）
+
+> 这一节讲每条流程**为什么**这么设计；照着敲的完整步骤在 **§十 操作手册**。
 三条线彼此独立，按改的东西选一条。
 
 ### A. 改 skill
@@ -213,24 +215,260 @@ skill 与 MCP server 同版本发布，跟 main 会描述出当前 server 不具
 
 ---
 
-## 十、常用命令速查
+## 十、操作手册（按场景照抄）
+
+原理与取舍见 §三～§六，这一节只给可执行的步骤。约定：命令都在仓库根执行。
 
 ```bash
-# 维护机：MCP 配置检查 / 落地
-python .tools/install.py --dry-run
-python .tools/install.py
-
-# 其他机器：同样的检查 / 落地（不 clone）
-uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
-
-# 发布 MCP 改动
-python .tools/publish_mcp.py -m "说明改了啥"
-
-# 模板导出 / 应用
-python .tools/sync_mcp_template.py export
-python .tools/sync_mcp_template.py apply
-
-# 上游跟进
-python .tools/sync_upstream.py --check
-python .tools/sync_upstream.py --apply --dry-run
+cd "D:/My_Program/Ai Work_Space/My Skills"
 ```
+
+---
+
+### 10.1 新机器 · 初始化 skill
+
+1. 装 CC Switch，**打开一次**让它生成 `~/.cc-switch/cc-switch.db`（没有这个库后面全都没法回填）
+2. CC Switch → 仓库管理 → 添加仓库：
+   ```
+   https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git
+   ```
+   分支填 `main`，skills 路径留空
+3. CC Switch → Skills → 从仓库安装，逐个勾选要的
+4. 装完检查 Source 列显示的是仓库名、不是 `Local`。显示 `Local` 说明是本地导入的，永远无法「检查更新」——卸载后从仓库重装（卸载会自动备份到 `~/.cc-switch/skill-backups/`）
+5. Skills → 已安装 → 打开需要的 agent 开关。**开关关着等于没装**，不会投影
+
+> 装完顺手核一遍开关：从本地转成仓库来源重装时，`enabled_*` 会按那次安装的勾选重置。
+
+---
+
+### 10.2 新机器 · 初始化 MCP
+
+1. 先设环境变量（模板 `required_env` 里列出的）：`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*`。**没设的条目会被静默跳过**，不会写进库
+2. 确认 CC Switch 里已经有这些 MCP。`install.py` 只做 UPDATE，库里没有的条目它插不进去
+3. 先看一遍会做什么：
+   ```bash
+   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --dry-run
+   ```
+4. 确认 `skipped` 里没有"缺变量""需先添加"之后再执行：
+   ```bash
+   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
+   ```
+5. 重启会话 / 重连 MCP。客户端只在启动时拉取，不热替换进程
+
+`--system-certs` 不能省，否则 uv 的 rustls 报 `invalid peer certificate: UnknownIssuer`。没有 uv 的话：
+
+```bash
+curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py -o /tmp/install.py && python /tmp/install.py
+```
+
+---
+
+### 10.3 维护机 · 改 skill 并发布
+
+1. 在仓库目录里改 `SKILL.md` 或附属文件。**不要改 `~/.cc-switch/skills/` 或 `~/.workbuddy/skills/`**
+2. 精准暂存，只加本次真正改的：
+   ```bash
+   git add -- <skill-name>/
+   git diff --cached --name-only    # 确认暂存区干净，没混进别的东西
+   ```
+3. 提交并同步远端：
+   ```bash
+   git commit -m "docs: <skill-name> 补 xxx 说明"
+   git pull --rebase                # 多机维护必做
+   git push origin main
+   ```
+4. 验证远端真的指向这个提交（本地 `origin/main` 只是缓存，不能只信它）：
+   ```bash
+   git rev-parse HEAD && git ls-remote origin refs/heads/main
+   ```
+   两个哈希一致才算成功
+5. 去 CC Switch：Skills → 已安装 → **「检查更新」→「更新」**
+6. 下次会话加载新内容
+
+---
+
+### 10.4 维护机 · 改自写 MCP 的代码
+
+只改 `server.py` 里的逻辑时走这条，**不需要动模板、不需要回填数据库**。
+
+1. 改 `.mcp-servers/notion-notes/server.py`
+2. 推之前先本地验证，离线秒起（stdio 交互，看着卡住是正常的）：
+   ```bash
+   uv run --with "mcp>=2" --with Pillow python .mcp-servers/notion-notes/server.py
+   ```
+   发一次握手确认工具齐全：
+   ```bash
+   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+     | uv run --with "mcp>=2" --with Pillow python .mcp-servers/notion-notes/server.py
+   ```
+3. 一键发布（commit + push + 校验远端指针 + 若改了模板则自动回填 DB）：
+   ```bash
+   python .tools/publish_mcp.py -m "fix: 改了什么"
+   ```
+4. 重启会话。客户端按 raw URL 拉 `main` 上的最新代码，本机没有副本要同步
+
+CDN 有几分钟缓存，push 完立刻重连可能还是旧版。
+
+---
+
+### 10.5 维护机 · 改 MCP 配置（模板）
+
+改了依赖、环境变量、启动参数，走这条。
+
+1. 改 `.mcp-servers/mcp.template.json`。密钥只写 `${VAR}`，**真实值永不入仓**
+2. 给本机设好新变量（`install.py` 从环境变量读值）
+3. 先 dry-run：
+   ```bash
+   python .tools/install.py --dry-run
+   ```
+   `changed` 应包含目标 MCP，`skipped` 不应出现"缺变量"
+4. 落地到数据库：
+   ```bash
+   python .tools/install.py
+   ```
+5. 发布：
+   ```bash
+   python .tools/publish_mcp.py -m "chore: 调整 xxx 配置"
+   ```
+6. 重启会话
+7. **其他机器**要重跑一次 §10.2 的第 3～4 步才拿到新配置。代码改动不用管，配置改动必须重跑
+
+---
+
+### 10.6 维护机 · 新增一个自建 MCP
+
+1. 建目录和代码：
+   ```
+   .mcp-servers/my-mcp/server.py
+   ```
+2. 本地握手验证通过（同 §10.4 第 2 步，把路径换掉）
+3. 设好它需要的环境变量（缺变量的条目回填时会被跳过）
+4. 模板加两条——`required_env` 加变量说明，`mcp_servers` 加条目：
+   ```json
+   "my-mcp": {
+     "config": {
+       "type": "stdio",
+       "command": "uv",
+       "args": ["run", "--with", "mcp>=2",
+                "https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.mcp-servers/my-mcp/server.py"],
+       "env": {"UV_SYSTEM_CERTS": "1", "NO_PROXY": "*", "no_proxy": "*", "MY_TOKEN": "${MY_TOKEN}"}
+     },
+     "enabled": {"claude": true, "workbuddy": true, "codex": false, "...": "共 14 项"},
+     "description": "一句话说明",
+     "managed_by": "user"
+   }
+   ```
+   `env` 那三个是踩坑固化：证书中间链、本机代理。照抄别省
+5. **先去 CC Switch 里添加一条同名 MCP**（名字必须与模板 key 完全一致）。`install.py` 只 UPDATE，库里没有就跳过
+6. 发布并回填：
+   ```bash
+   python .tools/publish_mcp.py -m "feat: 新增 my-mcp"
+   ```
+   先 push 再回填的顺序不能反——否则数据库里指向一个还不存在的 raw URL
+7. 重启会话，确认新工具出现
+8. 补文档，单独提交（`publish_mcp.py` 只提交 `.mcp-servers/`）：
+   ```bash
+   # 在 §九 MCP 清单表加一行
+   git add README.md && git commit -m "docs: MCP 清单加 my-mcp" && git push
+   ```
+
+**其他机器**：CC 里加同名条目 → 设变量 → 重跑 §10.2 的 3～4 步。
+
+---
+
+### 10.7 维护机 · 第三方 skill 跟上游
+
+前提：该 skill 已登记在 `.upstream.json`（目前只有 `reverse-engineer-anything`）。
+
+1. 看有没有新版：
+   ```bash
+   python .tools/sync_upstream.py --check
+   ```
+2. 有新版先预览差异，不落地：
+   ```bash
+   python .tools/sync_upstream.py --apply --dry-run
+   ```
+3. 确认能接受整目录覆盖（**纯镜像，不做合并，本地定制会丢**）再执行：
+   ```bash
+   python .tools/sync_upstream.py --apply
+   ```
+   目标目录有未提交改动时默认拒绝，确认要丢再加 `--force`。只处理一个用 `--only <name>`，钉版本用 `--version x.y.z`
+4. 看改了什么：
+   ```bash
+   git diff --stat && git status --short
+   ```
+5. 提交推送 + 校验远端 + CC 点更新（同 §10.3 第 3～6 步）
+
+**未登记的上游 skill 走不通这条路**：脚本不知道仓库地址和版本锚点，只能手工比对后补登记。
+
+---
+
+### 10.8 维护机 · 第三方 MCP 升级（钉了版本的）
+
+只有钉了版本的才会“不自动更新”。当前钉版本的只有 `rea`（`rea-agents@7.0.0`），它和 skill 的 `synced_version` 必须成对升。
+
+1. 升 skill 到目标版本（同时更新登记表）：
+   ```bash
+   python .tools/sync_upstream.py --apply --version 7.1.0
+   ```
+2. 改模板里的版本号：
+   ```
+   "args": ["-y", "rea-agents@7.0.0", "mcp"]  →  rea-agents@7.1.0
+   ```
+3. 回填数据库：
+   ```bash
+   python .tools/install.py
+   ```
+4. 发布：
+   ```bash
+   python .tools/publish_mcp.py -m "chore: rea 升到 7.1.0"
+   ```
+5. 重启会话验证
+
+只升 skill 不升 server，skill 会描述出当前 server 根本调不到的能力。宁可先升 server 再升 skill。
+
+没钉版本的（`@pickstar-2002/mysql-mcp`、`mysql-mcp-server`）每次启动拉 latest，属于不受控自动更新。要控住就在模板里加 `@x.y.z` / `==x.y.z`。
+
+---
+
+### 10.9 任意机器 · 验证与排错
+
+**skill 到底同步没有**（三处逐字节比对）：
+
+```bash
+R="D:/My_Program/Ai Work_Space/My Skills"; C=~/.cc-switch/skills; W=~/.workbuddy/skills
+diff -rq -x __pycache__ "$R/skill-upload-to-git" "$C/skill-upload-to-git"
+diff -rq -x __pycache__ "$C/skill-upload-to-git" "$W/skill-upload-to-git"
+```
+
+**报了差异但看着内容一样**——先查行尾，八成是 CRLF 假警报：
+
+```bash
+diff -q --strip-trailing-cr <文件A> <文件B>    # 无输出 = 内容一致，只是行尾不同
+```
+
+真差异时把工作副本转 LF（`_icon.png` 等二进制别转）：
+
+```bash
+git add --renormalize .
+```
+
+**MCP 配置有没有真进库**：
+
+```bash
+python .tools/install.py --dry-run     # 看 changed / skipped / 缺哪些变量
+```
+
+**本地和远端到底一致没**：
+
+```bash
+git rev-parse HEAD && git ls-remote origin refs/heads/main
+```
+
+**MCP 起不来**：先看是不是仓库被私有化了（`uv run <raw URL>` 会因鉴权失败直接死），再看是不是 CDN 还没刷到新版。
+
+---
+
+### 10.10 幂等原则
+
+工作区干净、`ls-remote` 与 HEAD 一致、`diff -rq` 三处全绿，说明早已同步完成——**直接报告现状，不要重复 commit / push / 点更新**。`publish_mcp.py` 无改动时退出码是 `2`，不是失败。
