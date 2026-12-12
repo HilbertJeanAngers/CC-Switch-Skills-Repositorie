@@ -3,7 +3,7 @@
     "purpose": "第三方 skill 的上游登记表。本仓库是唯一真相源，这里记录哪些目录来自外部、以及跟到哪个版本。",
     "policy": "纯镜像：sync_upstream.py 用上游内容整体覆盖本地副本，不做三路合并。要定制就不要放进这里，改为自建 skill。",
     "usage": "python .tools/sync_upstream.py --check   # 只看有没有新版\npython .tools/sync_upstream.py --apply   # 拉新版覆盖并更新 synced_* 字段",
-    "updated": "2026-12-09"
+    "updated": "2026-12-12"
   },
   "skills": {
     "reverse-engineer-anything": {
@@ -13,6 +13,15 @@
       "synced_version": "7.0.0",
       "repo": "https://github.com/morluto/rea",
       "note": "跟 npm 包版本走，不跟 git main。skill 与 MCP server 同版本发布，跟 main 会描述出当前 server 不具备的能力（官方 SKILL.md 原话：a skill installed from repository main may describe capabilities absent from an older npm release）。"
+    },
+    "cua-driver": {
+      "kind": "git",
+      "repo": "https://github.com/trycua/cua",
+      "ref": "main",
+      "subpath": "libs/cua-driver/rust/Skills/cua-driver",
+      "note": "第三方 computer-use 驱动 Cua Driver 的 agent skill 包，来自 trycua/cua 主仓库（非独立 npm skill 包），故登记为 git 类型跟 main commit。MCP 侧是本机二进制 cua-driver mcp（官方安装脚本分发，不走 npm/uvx），故无 MCP 版本锁定字段。skill 包版本标识其源发布版本，与运行中的 daemon 版本可能不同（官方原文：This pack's version identifies its source release, not the running daemon）。",
+      "synced_commit": "13d7cd259e6ef3bfb04ad83bb4ba2629f4859466",
+      "last_synced": "2026-12-12"
     }
   }
 }

@@ -309,6 +309,34 @@
       },
       "description": "REA 逆向工程工具集：反编译二进制、分析 JS/Electron/.NET/固件/网站，并通过 MCP 向 agent 提供带证据的分析结果",
       "managed_by": "user"
+    },
+    "cua-driver": {
+      "config": {
+        "type": "stdio",
+        "command": "cua-driver",
+        "args": [
+          "mcp"
+        ],
+        "description": "Cua Driver computer-use 驱动：后台操控本机原生 GUI（macOS/Windows/Linux，不抢鼠标焦点），提供窗口无障碍快照、元素令牌点击/输入、原生菜单路径、像素坐标与状态验证等 MCP 工具。依赖本机已安装 cua-driver 二进制（官方安装脚本分发，不走 npm/uvx）。"
+      },
+      "enabled": {
+        "claude": false,
+        "codex": false,
+        "gemini": false,
+        "grokbuild": false,
+        "opencode": false,
+        "hermes": false,
+        "mcode": false,
+        "pi": false,
+        "agy": false,
+        "kimi": false,
+        "omp": false,
+        "dsh": false,
+        "copilot": false,
+        "workbuddy": true
+      },
+      "description": "Cua Driver computer-use 驱动：后台操控本机原生 GUI（macOS/Windows/Linux，不抢鼠标焦点），提供窗口无障碍快照、元素令牌点击/输入、原生菜单路径、像素坐标与状态验证等 MCP 工具。依赖本机已安装 cua-driver 二进制（官方安装脚本分发，不走 npm/uvx）。",
+      "managed_by": "user"
     }
   }
 }
