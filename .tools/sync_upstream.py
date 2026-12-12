@@ -29,6 +29,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
+SKILLS_DIR = REPO_ROOT / "skills"
 REGISTRY = REPO_ROOT / ".upstream.json"
 MCP_JSON = Path.home() / ".workbuddy" / "mcp.json"
 
@@ -204,7 +205,7 @@ def main():
 
     for name, meta in skills.items():
         kind = meta.get("kind")
-        target = REPO_ROOT / name
+        target = SKILLS_DIR / name
         print(f"\n=== {name} ({kind}) ===")
 
         try:
@@ -270,7 +271,7 @@ def main():
                     changed_any = True
                     continue
 
-                if target.exists() and not args.force and git_is_dirty(name):
+                if target.exists() and not args.force and git_is_dirty(f"skills/{name}"):
                     print(f"  [跳过] {name}/ 有未提交改动。确认要丢弃请加 --force")
                     errors += 1
                     continue

@@ -31,11 +31,14 @@ skill 由 CC Switch 从这里拉取安装，MCP 服务端代码由客户端按 r
 ├── .upstream.json              第三方 skill 的上游登记表
 ├── .gitattributes              * text=auto eol=lf，压掉 CRLF 假差异
 ├── .gitignore                  __pycache__ / *.pyc / .DS_Store / Thumbs.db
-├── <skill-name>/               每个目录一个 skill，必须有 SKILL.md
+├── skills/                     所有 skill 统一放这里（CC Switch 的 Subdirectory）
+│   └── <skill-name>/           每个目录一个 skill，必须有 SKILL.md
 └── README.md
 ```
 
-根目录下每个带 `SKILL.md` 的子目录就是一个 skill，CC Switch 按目录名识别。
+`skills/` 下每个带 `SKILL.md` 的子目录就是一个 skill，CC Switch 按目录名识别。
+
+> **Subdirectory 配置**：在 CC Switch 里添加/编辑本仓库时，Owner=`HilbertJeanAngers`、Name=`CC-Switch-Skills-Repositorie`、Branch=`main`、**Subdirectory=`skills`**。仓库地址解析为 `https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/tree/main/skills`。已安装的 skill 如果还指向旧路径，需要删除仓库重加并设 Subdirectory 才能继续「检查更新」（见 §10.4）。
 
 ---
 
@@ -280,12 +283,26 @@ curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Re
 
 ---
 
+### 10.3 skill 目录迁移到 `skills/` 后 · 重配 CC Switch
+
+本仓库的 skill 曾从根目录迁到 `skills/` 子目录（为了整洁）。**迁移后必须在 CC Switch 里重配仓库的 Subdirectory**，否则「检查更新」会去仓库根找 `SKILL.md`、全部失效。
+
+1. CC Switch → 顶部「仓库管理」→ 找到 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`
+2. 若不能编辑 Subdirectory，就**删除**该仓库（已装 skill 不会消失，只是暂时不能更新）
+3. 重新「添加仓库」：Owner=`HilbertJeanAngers`、Name=`CC-Switch-Skills-Repositorie`、Branch=`main`、**Subdirectory=`skills`**
+4. 点「刷新」重新扫描，确认 12 个 skill 全部出现且状态为「已安装」
+5. 逐个点「检查更新」，确认无失效；最后再勾选一次各 agent 的启用开关（重加会按安装时的勾选重置）
+
+> 迁移同时改了数据库里各 skill 的 `directory`（→ `skills/<name>`）和 `readme_url`，以便重加前不至于立刻断链；CC Switch 重扫后以它自己的记录为准。
+
+---
+
 ### 10.3 维护机 · 改 skill 并发布
 
 1. 在仓库目录里改 `SKILL.md` 或附属文件。**不要改 `~/.cc-switch/skills/` 或 `~/.workbuddy/skills/`**
 2. 精准暂存，只加本次真正改的：
    ```bash
-   git add -- <skill-name>/
+   git add -- skills/<skill-name>/
    git diff --cached --name-only    # 确认暂存区干净，没混进别的东西
    ```
 3. 提交并同步远端：

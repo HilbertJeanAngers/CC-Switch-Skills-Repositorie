@@ -374,9 +374,12 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool):
 
 
 def repo_skills(repo: Path) -> list[str]:
-    if not repo.is_dir():
+    """扫描仓库里的 skill 目录（新布局在 skills/ 子目录；兼容旧的根目录布局）。"""
+    skills_dir = repo / "skills"
+    scan = skills_dir if skills_dir.is_dir() else repo
+    if not scan.is_dir():
         return []
-    return sorted(p.name for p in repo.iterdir()
+    return sorted(p.name for p in scan.iterdir()
                   if p.is_dir() and not p.name.startswith(".") and (p / "SKILL.md").exists())
 
 
