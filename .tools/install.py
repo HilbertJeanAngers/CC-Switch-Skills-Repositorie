@@ -29,9 +29,13 @@ import argparse
 import copy
 import json
 import os
+import platform
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -50,6 +54,194 @@ AGENTS = [
 ]
 MANAGED_BY_AGENT = {"node_repl"}
 PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
+
+# ---------------------------------------------------------------------------
+# 外部维护 MCP 的运行时准备
+# ---------------------------------------------------------------------------
+# 这些 MCP 的代码不在本仓库（rea/mysql/context7 走 npx/uvx，context7 是 http），
+# cua-driver 则是原生二进制。git 只存「声明」，运行时交给官方渠道现拉，换机跑一个
+# install.py 即可全部就绪。每条记录：
+#   bins       命令存在性检查（全部命中才算就绪）
+#   kind       npm-runtime / uv-runtime / http / native
+#   native     仅 native：安装器 URL、目标目录 env、PATH 目录
+EXTERNAL_MCPS = [
+    {
+        "id": "rea",
+        "label": "REA（npm 现拉 rea-agents）",
+        "bins": ["npx", "node"],
+        "kind": "npm-runtime",
+    },
+    {
+        "id": "mysql-*",
+        "label": "MySQL MCP（npx / uvx 现拉）",
+        "bins": [],
+        "any_bins": ["npx", "uvx"],
+        "kind": "npm-uv-runtime",
+    },
+    {
+        "id": "context7",
+        "label": "Context7（http MCP，仅需 API key）",
+        "bins": [],
+        "kind": "http",
+    },
+    {
+        "id": "notion-notes",
+        "label": "Notion Notes（uv run raw URL）",
+        "bins": ["uv"],
+        "kind": "uv-runtime",
+    },
+    {
+        "id": "cua-driver",
+        "label": "Cua Driver（原生二进制）",
+        "bins": [],
+        "kind": "native",
+        "native": {
+            "probe": ["cua-driver", "--version"],
+            "installers": {
+                "Windows": "https://cua.ai/driver/install.ps1",
+                "Darwin": "https://cua.ai/driver/install.sh",
+                "Linux": "https://cua.ai/driver/install.sh",
+            },
+            # 目标目录相对 repo（有仓库）或 home（无仓库）
+            "bin_dir_rel": "cua-driver-bin",
+            "home_dir_rel": ".cua-driver",
+        },
+    },
+]
+
+# 官方原生安装器需要这些环境变量来指向自定义目录；设了它们安装器就不会碰默认位置。
+NATIVE_INSTALL_ENV_HOME = "CUA_DRIVER_RS_HOME"
+NATIVE_INSTALL_ENV_DIR = "CUA_DRIVER_RS_INSTALL_DIR"
+
+
+def native_targets(repo: Path, with_repo: bool, native: dict) -> tuple[Path, Path]:
+    """算出原生运行时安装目标：有仓库放仓库旁，否则放 home 下统一位置。"""
+    base = repo if with_repo else Path.home() / ".workbuddy-mcps"
+    bin_dir = base / native["bin_dir_rel"]
+    home_dir = base / native["home_dir_rel"]
+    return bin_dir, home_dir
+
+
+def probe_command(cmd: list[str]) -> str | None:
+    """跑一条探针命令，成功返回 stdout（strip），失败返回 None。"""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                           encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return (r.stdout or r.stderr).strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def install_native(repo: Path, with_repo: bool, native: dict, dry: bool) -> bool:
+    """下载并执行官方安装器，把原生二进制装到指定目录。返回是否成功。"""
+    system = platform.system()
+    url = native["installers"].get(system)
+    if not url:
+        bad(f"不支持的平台 {system}，请手动安装 {native['probe'][0]}")
+        return False
+    bin_dir, home_dir = native_targets(repo, with_repo, native)
+    exe = bin_dir / ("cua-driver.exe" if system == "Windows" else "cua-driver")
+    if probe_command([str(exe), "--version"]) or probe_command(native["probe"]):
+        ok(f"已装：{exe}")
+        return True
+    if dry:
+        print(f"  [dry-run] 将安装 {native['probe'][0]} 到 {bin_dir}")
+        return True
+
+    # 下载安装器到临时文件（避免 iex；直接以 -File / bash 执行脚本文件）
+    suffix = ".ps1" if system == "Windows" else ".sh"
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tmp = Path(tf.name)
+        req = urllib.request.Request(url, headers={"User-Agent": "install.py"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            tmp.write_bytes(resp.read())
+    except Exception as e:
+        bad(f"下载安装器失败：{e}")
+        return False
+
+    env = os.environ.copy()
+    env[NATIVE_INSTALL_ENV_DIR] = str(bin_dir)
+    env[NATIVE_INSTALL_ENV_HOME] = str(home_dir)
+    env["CUA_DRIVER_NO_CONNECT"] = "1"   # 不自动注册到其它 agent，交给 CC Switch
+    env["CUA_DRIVER_NO_TEST"] = "1"
+
+    try:
+        if system == "Windows":
+            cmd = ["powershell", "-NoProfile", "-NonInteractive",
+                   "-ExecutionPolicy", "Bypass", "-File", str(tmp)]
+        else:
+            cmd = ["bash", str(tmp)]
+        print(f"  安装 {native['probe'][0]} → {bin_dir} ...")
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600,
+                           encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            tail = (r.stderr or r.stdout or "").strip()[-600:]
+            bad(f"安装器退出码 {r.returncode}：{tail}")
+            return False
+    except Exception as e:
+        bad(f"执行安装器失败：{e}")
+        return False
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    ver = probe_command([str(exe), "--version"])
+    if ver:
+        ok(f"{native['probe'][0]} 安装完成：{ver.splitlines()[0]}")
+        return True
+    warn("安装器已执行，但无法验证二进制版本，请检查 PATH / 重启终端")
+    return True
+
+
+def prepare_external_mcps(repo: Path, with_repo: bool, dry: bool,
+                          do_install: bool = False, only: set | None = None) -> int:
+    """检查外部 MCP 运行时；install_native=True 时才真正下载安装原生二进制。
+    返回有问题（缺运行时且未安装）的条目数。"""
+    problems = 0
+    for item in EXTERNAL_MCPS:
+        if only and item["id"] not in only:
+            continue
+        label = item["label"]
+        print(f"\n  - {label}")
+        if item["kind"] == "native":
+            native = item["native"]
+            # 先查目标目录里的 exe（当前 shell 的 PATH 是启动快照，可能不含刚装的条目），
+            # 再退回 PATH（兼容装到官方默认位置的旧实例）
+            bin_dir, _ = native_targets(repo, with_repo, native)
+            exe_name = "cua-driver.exe" if platform.system() == "Windows" else "cua-driver"
+            candidates = [[str(bin_dir / exe_name), "--version"], native["probe"]]
+            state = None
+            for cand in candidates:
+                state = probe_command(cand)
+                if state:
+                    break
+            if state:
+                ok(f"就绪：{state.splitlines()[0]}")
+                continue
+            if do_install:
+                if not install_native(repo, with_repo, native, dry):
+                    problems += 1
+            else:
+                bin_dir, _ = native_targets(repo, with_repo, native)
+                warn(f"未安装原生二进制；换机请带 --install-external 安装到 {bin_dir}")
+                problems += 1
+            continue
+
+        need = item.get("bins", [])
+        missing = [b for b in need if not shutil.which(b)]
+        if item.get("any_bins") and not any(shutil.which(b) for b in item["any_bins"]):
+            missing.extend(item["any_bins"])
+        if missing:
+            warn(f"缺运行时 {', '.join(sorted(set(missing)))}（{item['kind']}）")
+            problems += 1
+        else:
+            ok(f"运行时就绪（{item['kind']}）")
+    return problems
 
 
 def ok(msg):
@@ -214,6 +406,12 @@ def main():
     ap.add_argument("--template", default=None,
                     help="模板路径或 URL；默认本地有就用本地，否则用远端")
     ap.add_argument("--skip-mcp", action="store_true", help="只做检查，不写数据库")
+    ap.add_argument("--install-external", action="store_true",
+                    help="下载安装外部原生 MCP 二进制（默认只检查不安装）")
+    ap.add_argument("--skip-external", action="store_true",
+                    help="跳过外部 MCP 运行时检查")
+    ap.add_argument("--external-only", action="store_true",
+                    help="只做外部 MCP 运行时准备，跳过数据库回填")
     args = ap.parse_args()
 
     repo = Path(args.repo)
@@ -270,9 +468,23 @@ def main():
         bad(f"读模板失败：{e}")
         problems += 1
 
+    ext_problems = 0
+    if not args.skip_external:
+        print("\n=== 外部 MCP 运行时 ===")
+        ext_problems = prepare_external_mcps(
+            repo, with_repo, dry,
+            do_install=args.install_external,
+        )
+        if args.install_external:
+            print("  （已带 --install-external：缺失的原生二进制会尝试下载安装）")
+        else:
+            print("  （默认只检查；要自动安装缺失的原生二进制请加 --install-external）")
+
     rc = 0
     print("\n=== MCP 配置回填 ===")
-    if args.skip_mcp:
+    if args.external_only:
+        print("  已按 --external-only 跳过")
+    elif args.skip_mcp:
         print("  已按 --skip-mcp 跳过")
     elif not db.exists():
         print("  跳过：数据库不存在")
@@ -282,8 +494,14 @@ def main():
         rc, _, _, _ = apply_template(db, doc, dry)
 
     print("\n=== skill 状态 ===")
-    rows = cc_rows(db) if db.exists() else []
-    if not rows:
+    if args.external_only:
+        print("  已按 --external-only 跳过")
+        rows = None
+    else:
+        rows = cc_rows(db) if db.exists() else []
+    if rows is None:
+        pass
+    elif not rows:
         print("  数据库里没有 skill 记录。若刚从仓库安装完，重开一次 CC Switch 再看。")
     else:
         from_repo = [n for n, _, owner in rows if owner]
@@ -295,10 +513,11 @@ def main():
 
     print("\n=== 完成后的动作 ===")
     print("  1. 设好上面列出的环境变量（缺变量的 MCP 本次不会写入）")
-    print("  2. 重启会话 / 重连 MCP：客户端只在启动时拉取，不热替换运行中的进程")
-    print("  3. 维护机上改了东西：push 后在 CC 里点「检查更新 → 更新」")
+    print("  2. 外部 MCP 二进制缺项：带 --install-external 重跑；装完重启会话")
+    print("  3. 重启会话 / 重连 MCP：客户端只在启动时拉取，不热替换运行中的进程")
+    print("  4. 维护机上改了东西：push 后在 CC 里点「检查更新 → 更新」")
 
-    sys.exit(1 if (rc or problems) else 0)
+    sys.exit(1 if (rc or problems or ext_problems) else 0)
 
 
 if __name__ == "__main__":

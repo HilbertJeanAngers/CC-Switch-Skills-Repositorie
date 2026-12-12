@@ -255,6 +255,23 @@ cd "D:/My_Program/Ai Work_Space/My Skills"
    ```
 5. 重启会话 / 重连 MCP。客户端只在启动时拉取，不热替换进程
 
+**外部原生 MCP（cua-driver）**：上面第 3～4 步只会检查它的运行时、默认不装本体。要看检查报告：
+
+```bash
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --external-only
+```
+
+报告里 `Cua Driver` 显示 `[注意] 未安装原生二进制` 时，带 `--install-external` 重跑，脚本会按当前 OS 下载官方安装器装本体（Windows→install.ps1，macOS/Linux→install.sh）：
+
+```bash
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --install-external
+```
+
+- 装到哪：无仓库机器统一装到 `~/.workbuddy-mcps/`（`cua-driver-bin/` + `.cua-driver/`）；有仓库的维护机装到仓库旁同名目录。两条路径都不进 git
+- 二进制不入库：git 只存 skill 说明、MCP 配置与上游登记；56M 运行时交给官方渠道现拉，换机永远拿到官方最新版
+- 幂等：已装会跳过；`--skip-external` 可完全跳过外部检查。rea / mysql / context7 / notion-notes 只检查 `npx`/`uv`/`uv` 等运行时，不下载
+- 装完重启会话才生效（MCP 不热替换）
+
 `--system-certs` 不能省，否则 uv 的 rustls 报 `invalid peer certificate: UnknownIssuer`。没有 uv 的话：
 
 ```bash
