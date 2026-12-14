@@ -454,8 +454,13 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = Fa
     for mid, why in skipped:
         print("  skipped:", mid, "-", why)
     if missing_all:
-        print("  需要设置的环境变量:", ", ".join(sorted(missing_all)))
-    return (2 if missing_all else 0), changed, skipped, missing_all
+        user_missing = sorted(missing_all - AUTO_RESOLVED)
+        if user_missing:
+            print("  需要设置的环境变量:", ", ".join(user_missing))
+        if "CUA_DRIVER_EXE" in missing_all:
+            print("  cua-driver 未安装：加 --install-external 自动装，装完重跑本命令即可")
+    # 自动解析类变量（USERPROFILE / CUA_DRIVER_EXE）缺失不算配置错误
+    return (2 if (missing_all - AUTO_RESOLVED) else 0), changed, skipped, missing_all
 
 
 def repo_skills(repo: Path) -> list[str]:
@@ -641,7 +646,7 @@ def main():
             print("  处理：CC Switch → Skills → 已安装 → 打开 WorkBuddy 开关")
 
     print("\n=== 完成后的动作 ===")
-    print("  1. 设好上面列出的环境变量（缺变量的 MCP 本次不会写入）")
+    print("  1. 缺的变量：填进 secrets.env 后加 --env-file secrets.env 重跑")
     print("  2. 新机首次配置：带 --bootstrap-mcp 让缺失的 MCP 按模板自动建行")
     print("  3. 外部 MCP 二进制缺项：带 --install-external 重跑；装完重启会话")
     print("  4. 重启会话 / 重连 MCP：客户端只在启动时拉取，不热替换运行中的进程")
