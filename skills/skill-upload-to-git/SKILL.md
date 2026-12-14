@@ -60,7 +60,7 @@ skill 目录里放什么，取决于文件服务谁：
 | `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 | ❌ 只能在维护机 |
 | `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） | ❌ 只能在维护机 |
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 | ✅ 模板可传 URL |
-| `install.py` | 环境检查 + MCP 回填 + skill 安置状态 | ✅ 自动切远端模板 |
+| `install.py` | 环境检查 + 外部 MCP 运行时检查/安装 + MCP 回填（`--bootstrap-mcp` 可 INSERT）+ skill 安置状态 | ✅ 自动切远端模板 |
 
 前两个脚本操作的是仓库本身（commit / push / 改工作区文件），**必须在维护机执行**。后两个只读模板、只写本机 `cc-switch.db`，所以能在任意机器上跑——`install.py` 会自动判断：仓库根有 `.git` 就用本地模板，否则从 `main` 的 raw URL 取。
 
@@ -183,21 +183,26 @@ rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository 
 
 **目标机器上什么都不用下载**。装好 CC Switch 后：
 
-1. **装 skill**：CC Switch → 添加仓库 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`（分支 `main`，skills 路径留空）→ 从仓库逐个安装并勾选 agent。skill 从此可「检查更新」。
+1. **装 skill**：CC Switch → 添加仓库 `HilbertJeanAngers/CC-Switch-Skills-Repositorie`（分支 `main`，**Subdirectory 填 `skills`**）→ 从仓库逐个安装并勾选 agent。skill 从此可「检查更新」。
+   > skill 已统一放在仓库的 `skills/` 子目录下（见仓库 README §10.3）。**Subdirectory 必须填 `skills`**，留空会扫不到 skill。若某台机器是迁移前用"路径留空"绑的，需删仓库重加并填 `skills`，再重勾 agent 开关。
 2. **回填 MCP 配置**（唯一需要跑命令的一步）：
 
 ```bash
-uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --bootstrap-mcp
 ```
 
-先加 `--dry-run` 可以只看不写。脚本检测到本机没有 `.git`，会自动把模板来源切到远端 raw URL，然后只做两件事：报缺哪些环境变量、把模板写进本机 `cc-switch.db`。
+新机**必须带 `--bootstrap-mcp`**：默认脚本只 UPDATE 已存在的 MCP，数据库空的时候不会建任何条目（会提示"需先在 CC Switch 添加"）；带了这个开关才会按模板把缺失的 MCP 直接 INSERT，省掉手加 9 个同名 MCP。已存在的条目仍只更新，不改你现有的开关。
+
+先加 `--dry-run` 可以只看不写。脚本检测到本机没有 `.git`，会自动把模板来源切到远端 raw URL，然后做三件事：报缺哪些环境变量、把模板写进本机 `cc-switch.db`、检查外部 MCP 运行时（`rea`/mysql 查 `npx`/`uvx`、context7 查 key、cua-driver 查原生二进制）。
+
+**cua-driver 本体**：上面这步只检查、不装本体。要装加 `--install-external`（按 OS 跑官方安装器，Windows→install.ps1 / Mac-Linux→install.sh），装到 `~/.workbuddy-mcps/`（无仓库机）或仓库旁（维护机），都不进 git。已装会幂等跳过。或用 `--external-only` 只看检查报告。
 
 脚本是**单文件自包含**的（回填逻辑内联，不再下载第二个脚本）。这一点是刻意的：链式下载经过代理/缓存时可能拿到旧版本，而"其他机器"恰恰最容易中招——本机实测代理返回过 8823 字节的旧文件。
 
 `--system-certs` 是必须的：本机证书链里有中间证书，uv 自带的 rustls 不认，不加会报 `invalid peer certificate: UnknownIssuer`。没有 uv 的话用 curl 等价写法：
 
 ```bash
-curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py -o /tmp/install.py && python /tmp/install.py
+curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py -o /tmp/install.py && python /tmp/install.py --bootstrap-mcp
 ```
 
 3. **设环境变量**：脚本会列出缺哪些（`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*`），设完再跑一次让它写进数据库。
@@ -213,7 +218,7 @@ curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Re
 git clone https://github.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie.git "D:/My_Program/Ai Work_Space/My Skills"
 ```
 
-然后在 CC Switch 里「添加仓库」指向本仓库（分支 `main`、skills 路径留空），从仓库逐个安装并勾选 agent。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
+然后在 CC Switch 里「添加仓库」指向本仓库（分支 `main`、**Subdirectory 填 `skills`**），从仓库逐个安装并勾选 agent。这样 Source 列从一开始就是仓库，后续「检查更新」才可用。
 
 接着回填 MCP 配置（本地模板优先，不联网）：
 
@@ -223,11 +228,12 @@ python .tools/install.py --dry-run    # 先看会做什么
 python .tools/install.py              # 执行
 ```
 
-`install.py` 依次做三件事：
+`install.py` 依次做四件事：
 
 1. 环境检查（`cc-switch.db` 是否就位、模板 `required_env` 里缺哪些变量）
-2. MCP 配置回填 `cc-switch.db`（`sync_mcp_template.py apply`）
-3. 报告 skill 安置状态：装了几个、几个是仓库来源、哪些没给 workbuddy 启用
+2. 外部 MCP 运行时检查（`rea`/mysql 的 `npx`/`uvx`、context7 的 key、cua-driver 的原生二进制；`--skip-external` 可跳过，`--install-external` 会自动装缺失的原生二进制）
+3. MCP 配置回填 `cc-switch.db`（模板 → 已有条目 UPDATE；新机带 `--bootstrap-mcp` 时缺失条目 INSERT）
+4. 报告 skill 安置状态：装了几个、几个是仓库来源、哪些没给 workbuddy 启用
 
 ### 仍需人工的三件
 
