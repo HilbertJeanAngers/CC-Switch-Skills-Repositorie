@@ -55,6 +55,40 @@ AGENTS = [
 MANAGED_BY_AGENT = {"node_repl"}
 PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 
+# 由脚本自动解析、不需要用户手工设置的变量
+AUTO_RESOLVED = {"USERPROFILE", "CUA_DRIVER_EXE"}
+
+
+def cua_driver_exe(repo: Path) -> str | None:
+    """本机 cua-driver 可执行文件绝对路径；未安装返回 None。
+
+    维护机装在仓库旁，普通机器装在 ~/.workbuddy-mcps/，与 native_targets() 一致。
+    写进 MCP 配置后就不依赖 PATH，也不用重开终端。
+    """
+    exe = "cua-driver.exe" if os.name == "nt" else "cua-driver"
+    for base in (Path(repo) / "cua-driver-bin",
+                 Path.home() / ".workbuddy-mcps" / "cua-driver-bin"):
+        cand = base / exe
+        if cand.exists():
+            return str(cand).replace("\\", "/")
+    return None
+
+
+def load_env_file(path: Path) -> dict:
+    """读 --env-file：支持 {"KEY": "VALUE"} 与 KEY=VALUE 两种写法。"""
+    text = path.read_text(encoding="utf-8")
+    if text.lstrip().startswith("{"):
+        data = json.loads(text)
+        return {k: v for k, v in data.items() if isinstance(v, str) and v}
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
 # ---------------------------------------------------------------------------
 # 外部维护 MCP 的运行时准备
 # ---------------------------------------------------------------------------
@@ -325,12 +359,17 @@ def table_columns(con, table: str) -> list[str]:
     return [r[1] for r in con.execute(f"pragma table_info({table})")]
 
 
-def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = False):
+def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = False,
+                   keep_enabled: bool = True, repo: Path | None = None,
+                   extra_env: dict | None = None):
     """把模板写进 cc-switch.db，返回 (rc, changed, skipped, missing_env)。
 
     bootstrap=True 时对数据库里不存在的 MCP 直接 INSERT 一行（用模板配置），
     省掉新机在 CC Switch 里手动添加 9 个同名 MCP 的步骤。默认 False 保持
     「只 UPDATE 不 INSERT」的原有行为。
+
+    keep_enabled=True（默认）时，更新已有条目只改 server_config，不动各 agent 的
+    启用开关——CC Switch 仍然是开关的权威；新建行时才用模板 enabled 当默认值。
     """
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
@@ -342,8 +381,12 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = Fa
     created = []
 
     resolvers = {"USERPROFILE": str(Path.home()).replace("\\", "/")}
+    cua = cua_driver_exe(repo or REPO_ROOT)
+    if cua:
+        resolvers["CUA_DRIVER_EXE"] = cua
+    extra_env = extra_env or {}
     for key in (doc.get("required_env") or {}):
-        val = os.environ.get(key)
+        val = os.environ.get(key) or extra_env.get(key)
         if val:
             resolvers[key] = val
     # 本机数据库里已有的 token 作为后备，避免在配置好的机器上被清空
@@ -355,8 +398,9 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = Fa
 
     changed, skipped, missing_all = [], [], set()
     for mid, item in (doc.get("mcp_servers") or {}).items():
-        if item.get("managed_by") == "agent" and mid not in existing:
-            skipped.append((mid, "agent 自管且本机不存在"))
+        if item.get("managed_by") == "agent":
+            # agent 自管的 MCP（如 node_repl）：模板里的路径只是某台机器的快照，永远不写入
+            skipped.append((mid, "agent 自管，模板不参与"))
             continue
         cfg, missing = fill(copy.deepcopy(item.get("config", {})), resolvers)
         missing_all |= missing
@@ -393,10 +437,11 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = Fa
         if not dry_run:
             con.execute("update mcp_servers set server_config=? where id=?",
                         (json.dumps(cfg, ensure_ascii=False), mid))
-            for a in AGENTS:
-                if a in (item.get("enabled") or {}):
-                    con.execute(f"update mcp_servers set enabled_{a}=? where id=?",
-                                (1 if item["enabled"][a] else 0, mid))
+            if not keep_enabled:
+                for a in AGENTS:
+                    if a in (item.get("enabled") or {}):
+                        con.execute(f"update mcp_servers set enabled_{a}=? where id=?",
+                                    (1 if item["enabled"][a] else 0, mid))
         changed.append(mid)
     if not dry_run:
         con.commit()
@@ -457,12 +502,29 @@ def main():
                     help="跳过外部 MCP 运行时检查")
     ap.add_argument("--external-only", action="store_true",
                     help="只做外部 MCP 运行时准备，跳过数据库回填")
+    ap.add_argument("--env-file", default=None,
+                    help="从文件读环境变量（KEY=VALUE 或 JSON）。优先级低于真实环境变量，新机填一份即可")
+    ap.add_argument("--sync-enabled", action="store_true",
+                    help="用模板里的 agent 开关覆盖本机开关；默认保留本机在 CC Switch 里调的开关")
     args = ap.parse_args()
 
     repo = Path(args.repo)
     db = Path(args.db)
     dry = args.dry_run
     with_repo = local_mode(repo)
+
+    extra_env = {}
+    if args.env_file:
+        ef = Path(os.path.expanduser(args.env_file))
+        if not ef.exists():
+            bad(f"--env-file 指定的文件不存在：{ef}")
+            sys.exit(1)
+        try:
+            extra_env = load_env_file(ef)
+        except Exception as e:
+            bad(f"读 --env-file 失败：{e}")
+            sys.exit(1)
+        print(f"变量文件   : {ef}（{len(extra_env)} 项）")
 
     if args.template:
         template = args.template
@@ -500,7 +562,21 @@ def main():
     try:
         doc = json.loads(read_text_any(template))
         need = doc.get("required_env") or {}
-        missing = [k for k in need if not os.environ.get(k)]
+        # 数据库里已有的 token 会被 apply 复用，不算缺失
+        have_db_token = False
+        if db.exists():
+            try:
+                con = sqlite3.connect(str(db))
+                blob = " ".join((r[0] or "") for r in
+                                con.execute("select server_config from mcp_servers"))
+                con.close()
+                have_db_token = bool(re.search(r"Bearer\s+[A-Za-z0-9._\-]{8,}", blob, re.I))
+            except Exception:
+                pass
+        missing = [k for k in need
+                   if k not in AUTO_RESOLVED
+                   and not os.environ.get(k) and not extra_env.get(k)
+                   and not (have_db_token and k.endswith("_API_KEY"))]
         if missing:
             warn(f"以下变量还没设置，相关 MCP 会起不来：{', '.join(missing)}")
             for k in missing:
@@ -508,7 +584,13 @@ def main():
                 if isinstance(desc, str):
                     print(f"        {k}: {desc}")
         else:
-            ok("模板要求的变量都已设置")
+            ok("模板要求的变量都已设置" + ("（含变量文件）" if extra_env else ""))
+        if "CUA_DRIVER_EXE" in need:
+            cua = cua_driver_exe(repo)
+            if cua:
+                ok(f"cua-driver 已定位：{cua}")
+            else:
+                warn("未找到 cua-driver 二进制，该 MCP 会被跳过；需要时加 --install-external")
     except Exception as e:
         bad(f"读模板失败：{e}")
         problems += 1
@@ -536,7 +618,9 @@ def main():
     elif doc is None:
         print("  跳过：模板未取到")
     else:
-        rc, _, _, _ = apply_template(db, doc, dry, bootstrap=args.bootstrap_mcp)
+        rc, _, _, _ = apply_template(db, doc, dry, bootstrap=args.bootstrap_mcp,
+                                     keep_enabled=not args.sync_enabled,
+                                     repo=repo, extra_env=extra_env)
 
     print("\n=== skill 状态 ===")
     if args.external_only:

@@ -38,8 +38,7 @@ REPO_ROOT = SCRIPT_DIR.parent
 SKILLS_DIR = REPO_ROOT / "skills"
 REGISTRY = REPO_ROOT / ".upstream.json"
 TEMPLATE = REPO_ROOT / ".mcp-servers" / "mcp.template.json"
-DB = Path.home() / ".cc-switch" / "cc-switch.db"
-TEMPLATE_SYNC = SCRIPT_DIR / "sync_mcp_template.py"
+PUBLISH = SCRIPT_DIR / "publish.py"
 MCP_JSON = Path.home() / ".workbuddy" / "mcp.json"
 
 IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
@@ -105,7 +104,7 @@ def find_pkg_arg(args, pkg: str):
 
 
 def locked_mcp_version(pkg: str) -> str | None:
-    """从 mcp.json 的启动参数里找出同一个包被锁定的版本，如 rea-agents@7.0.0。"""
+    """从 mcp.json 的启动参数里找出同一个包被锁定的版本，如 rea-agents@7.1.0。"""
     if not MCP_JSON.exists():
         return None
     try:
@@ -232,50 +231,29 @@ def replace_tree(src: Path, dst: Path):
 
 # ---------- 主流程 ----------
 
-def git_publish(message: str, files: list[str]):
-    """精准暂存本次文件 → commit → push → 校验远端 HEAD == 本地 HEAD。"""
+def publish(message: str, files: list[str], no_push: bool = False) -> bool:
+    """统一交给 publish.py：commit + push + 校验远端 + 模板变动回填数据库。
+
+    发布逻辑只有一份实现（publish.py），本脚本只负责算出该提交哪些路径。
+    """
     if not files:
         print("  [跳过发布] 没有需要提交的文件")
         return False
-    run(["git", "add", "--", *files], cwd=REPO_ROOT)
-    staged = run(["git", "diff", "--cached", "--name-only"], cwd=REPO_ROOT).stdout.strip()
-    if not staged:
+    if not PUBLISH.exists():
+        fail(f"找不到发布脚本 {PUBLISH}")
+    cmd = [sys.executable, str(PUBLISH), "-m", message, "--paths", *files]
+    if no_push:
+        cmd.append("--no-push")
+    r = run(cmd, cwd=REPO_ROOT, check=False)
+    out = r.stdout.strip()
+    if out:
+        print(out)
+    if r.returncode == 2:
         print("  [跳过发布] 暂存区无改动")
         return False
-    print("\n=== 已暂存 ===")
-    print(staged)
-    run(["git", "commit", "-m", message], cwd=REPO_ROOT)
-    local_head = run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT).stdout.strip()
-    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO_ROOT).stdout.strip()
-    push = run(["git", "push", "origin", branch], cwd=REPO_ROOT, check=False)
-    if push.returncode != 0:
-        fail(f"push 失败，改动只在本地：\n{push.stderr.strip() or push.stdout.strip()}")
-    ls = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], cwd=REPO_ROOT).stdout.strip()
-    remote_head = ls.split()[0] if ls else ""
-    if remote_head != local_head:
-        fail(f"远端 HEAD 与本地不一致：远端={remote_head or '空'} 本地={local_head}")
-    print(f"  远端校验: origin/{branch} == {remote_head[:7]} ✓")
-    return True
-
-
-def db_apply(only_ids: list[str] | None = None):
-    """模板变动后回填 cc-switch.db（模板 apply，不 INSERT）。
-
-    only_ids 限定只回填本次动过的 MCP，避免全量 apply 覆盖其他 MCP 的本地手工配置。
-    """
-    if not DB.exists():
-        print(f"  [跳过回填] 数据库不存在：{DB}")
-        return
-    if not TEMPLATE_SYNC.exists():
-        print(f"  [跳过回填] 找不到 {TEMPLATE_SYNC}")
-        return
-    cmd = [sys.executable, str(TEMPLATE_SYNC), "apply", "--template", str(TEMPLATE), "--db", str(DB)]
-    if only_ids:
-        cmd += ["--only", *only_ids]
-    r = run(cmd, cwd=REPO_ROOT, check=False)
-    print(r.stdout.strip() or "(回填无输出)")
     if r.returncode != 0:
-        print(f"  [回填失败] git 已推送，仅数据库未更新：{r.stderr.strip()}")
+        fail(f"发布失败：\n{r.stderr.strip() or out}")
+    return True
 
 
 def confirm_publish():
@@ -474,7 +452,7 @@ def main():
         save_template(tpl)
         print(f"模板已更新：{TEMPLATE}")
 
-    # 提交 + 推送（精准暂存）
+    # 提交 + 推送 + 模板回填：统一交给 publish.py（唯一发布实现）
     files = [str(reg_path.relative_to(REPO_ROOT))]
     for name in skills:
         if (SKILLS_DIR / name).exists():
@@ -482,17 +460,9 @@ def main():
     if template_touched:
         files.append(str(TEMPLATE.relative_to(REPO_ROOT)))
     msg = "chore(skills): 跟进上游 " + " / ".join(summary)
+    publish(msg, files, no_push=args.no_push)
     if args.no_push:
-        run(["git", "add", "--", *files], cwd=REPO_ROOT)
-        run(["git", "commit", "-m", msg], cwd=REPO_ROOT)
         print("  [no-push] 已 commit，未 push")
-    else:
-        git_publish(msg, files)
-
-    # 回填数据库：只在模板真的变了时，且只回填本次动过的 MCP
-    if template_touched:
-        print("\n=== 回填 cc-switch.db ===")
-        db_apply(touched_mcp_ids)
 
     print("\n=== 完成后的动作 ===")
     print("  1. CC Switch → Skills → 已安装 → 检查更新 → 更新，并重勾 agent")

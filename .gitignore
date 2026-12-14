@@ -6,3 +6,11 @@ Thumbs.db
 # cua-driver 本体（原生二进制，体积大，不走 git/CC Switch 分发）
 .cua-driver/
 cua-driver-bin/
+
+# 本机密钥文件：只提交 secrets.example.env
+secrets.env
+secrets.json
+.env
+.env.local
+*.pem
+*.key

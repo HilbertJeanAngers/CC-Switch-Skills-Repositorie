@@ -46,7 +46,7 @@ python .tools/sync_mcp_template.py apply --db <新机>/.cc-switch/cc-switch.db
 ## 三个边界
 
 - **由 agent 自管的 MCP 不纳入模板**：`node_repl` 由 Codex 自动生成，换机后 Codex 会重建，模板里标记 `managed_by: agent`，本机若不存在就跳过。它也是模板里唯一还在用 `${USERPROFILE}` 的 server（`CODEX_HOME`）。
-- **自写 MCP 已全远程，本机不留副本**：`notion-notes` 的启动命令是 `uv run <GitHub raw URL>`，客户端每次启动从 `main` 分支拉取 `server.py`。代码随仓库走，但**不在本机存放**——`~/.mcp-servers/` 是空目录，往那儿放文件不会被执行。要改就改仓库里的 `.mcp-servers/notion-notes/server.py` 并 push（用 `publish_mcp.py`）。
+- **自写 MCP 已全远程，本机不留副本**：`notion-notes` 的启动命令是 `uv run <GitHub raw URL>`，客户端每次启动从 `main` 分支拉取 `server.py`。代码随仓库走，但**不在本机存放**——`~/.mcp-servers/` 是空目录，往那儿放文件不会被执行。要改就改仓库里的 `.mcp-servers/notion-notes/server.py` 并 push（用 `publish.py`）。
 - **现拉型 MCP 不进来**：`rea`、`context7`、`mysql-*` 通过 `npx` / `uvx` 拉别人的包，代码在 npm / PyPI，不在本仓库，模板只管它们的启动命令和启用开关。
 
 ## 安全红线

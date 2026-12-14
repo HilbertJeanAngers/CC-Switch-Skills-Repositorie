@@ -86,11 +86,26 @@ ENV_DOC = {
     "MYSQL_ZHGT_PASSWORD": "mysql-zhgt 的密码",
     "MYSQL_ZHGT_DATABASE": "mysql-zhgt 的库名",
     "USERPROFILE": "Windows 用户目录，通常系统已提供；apply 时自动取 Path.home()",
+    "CUA_DRIVER_EXE": "自动解析：cua-driver 可执行文件绝对路径（无需手工设置；未安装时该 MCP 会被跳过）",
 }
 
 PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 BEARER = re.compile(r"(Bearer\s+)([A-Za-z0-9._\-]{8,})", re.I)
 USERPATH_WIN = re.compile(r"[A-Za-z]:[\\/]Users[\\/][^\\/]+", re.I)
+# cua-driver 原生二进制的绝对路径（仓库旁或 ~/.workbuddy-mcps 下）→ 占位符
+# 路径可能含空格（如 "My Skills"），也可能出现连续分隔符，故用 .*? 与 [\\/]+
+CUA_EXE = re.compile(r"(?:[A-Za-z]:[\\/]|/).*?cua-driver-bin[\\/]+cua-driver(?:\.exe)?", re.I)
+
+
+def cua_driver_exe() -> str | None:
+    """本机 cua-driver 可执行文件绝对路径；未安装返回 None。"""
+    exe = "cua-driver.exe" if os.name == "nt" else "cua-driver"
+    for base in (REPO_ROOT / "cua-driver-bin",
+                 Path.home() / ".workbuddy-mcps" / "cua-driver-bin"):
+        cand = base / exe
+        if cand.exists():
+            return str(cand).replace("\\", "/")
+    return None
 
 
 def _scrub_str(s, var_hint=None):
@@ -106,6 +121,8 @@ def _scrub_str(s, var_hint=None):
         return m.group(1) + "${" + name + "}"
 
     s = BEARER.sub(bearer_sub, s)
+    # 绝对路径的 cua-driver 二进制 -> 占位符（必须在 USERPROFILE 之前，否则前缀已被替换掉）
+    s = CUA_EXE.sub("${CUA_DRIVER_EXE}", s)
     # C:/Users/123456/... 或 C:\Users\123456\... -> ${USERPROFILE}/...
     s = USERPATH_WIN.sub("${USERPROFILE}", s)
     return s
@@ -205,13 +222,16 @@ def fill(obj, resolvers):
     return walk(obj), missing
 
 
-def do_apply(db_path, template_path, dry_run, only=None):
+def do_apply(db_path, template_path, dry_run, only=None, keep_enabled=True):
     doc = json.loads(read_text_any(template_path))
     con = load_db(db_path)
     existing = read_rows(con)
 
     home = str(Path.home()).replace("\\", "/")
     resolvers = {"USERPROFILE": home}
+    cua = cua_driver_exe()
+    if cua:
+        resolvers["CUA_DRIVER_EXE"] = cua
     for key in ENV_DOC:
         val = os.environ.get(key)
         if val:
@@ -228,8 +248,9 @@ def do_apply(db_path, template_path, dry_run, only=None):
     for mid, item in doc.get("mcp_servers", {}).items():
         if only and mid not in only:
             continue
-        if item.get("managed_by") == "agent" and mid not in existing:
-            skipped.append((mid, "agent 自管且本机不存在"))
+        if item.get("managed_by") == "agent":
+            # agent 自管的 MCP（如 node_repl）：模板里的路径只是某台机器的快照，永远不写入
+            skipped.append((mid, "agent 自管，模板不参与"))
             continue
         cfg, missing = fill(copy.deepcopy(item["config"]), resolvers)
         missing_all |= missing
@@ -244,10 +265,11 @@ def do_apply(db_path, template_path, dry_run, only=None):
                 "update mcp_servers set server_config=? where id=?",
                 (json.dumps(cfg, ensure_ascii=False), mid),
             )
-            for a in AGENTS:
-                if a in item.get("enabled", {}):
-                    con.execute(f"update mcp_servers set enabled_{a}=? where id=?",
-                                (1 if item["enabled"][a] else 0, mid))
+            if not keep_enabled:
+                for a in AGENTS:
+                    if a in item.get("enabled", {}):
+                        con.execute(f"update mcp_servers set enabled_{a}=? where id=?",
+                                    (1 if item["enabled"][a] else 0, mid))
         changed.append(mid)
     if not dry_run:
         con.commit()
@@ -269,6 +291,8 @@ def main():
     p.add_argument("--template", default=default_template())
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--only", nargs="*", help="只处理指定 MCP id")
+    p.add_argument("--sync-enabled", action="store_true",
+                   help="用模板里的 agent 开关覆盖本机开关；默认保留本机开关")
     args = p.parse_args()
     db = Path(os.path.expanduser(args.db))
     tpl = args.template if is_url(args.template) else Path(os.path.expanduser(args.template))
@@ -282,7 +306,8 @@ def main():
         return 0
     if not is_url(tpl) and not tpl.exists():
         print("模板不存在:", tpl); return 1
-    return do_apply(db, tpl, args.dry_run, set(args.only or []))
+    return do_apply(db, tpl, args.dry_run, set(args.only or []),
+                    keep_enabled=not args.sync_enabled)
 
 
 if __name__ == "__main__":

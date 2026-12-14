@@ -25,12 +25,12 @@ skill 由 CC Switch 从这里拉取安装，MCP 服务端代码由客户端按 r
 │       ├── README.md / STYLE.md / PORTABILITY.md
 ├── .tools/                     维护脚本，不在运行路径上
 │   ├── install.py              本机安置 MCP 配置（新旧机器通用，单文件自包含）
-│   ├── publish_mcp.py          发布 MCP 改动：commit + push + 校验远端 + 回填 DB
+│   ├── publish.py              统一发布：commit + push + 校验远端 + 回填 DB
 │   ├── sync_mcp_template.py    模板 ↔ CC 数据库双向同步（export / apply）
 │   └── sync_upstream.py        按 .upstream.json 跟进上游 skill 版本
 ├── .upstream.json              第三方 skill 的上游登记表
 ├── .gitattributes              * text=auto eol=lf，压掉 CRLF 假差异
-├── .gitignore                  __pycache__ / *.pyc / .DS_Store / Thumbs.db
+├── .gitignore                  __pycache__ / 系统垃圾 / cua-driver 本体 / secrets.env
 ├── skills/                     所有 skill 统一放这里（CC Switch 的 Subdirectory）
 │   └── <skill-name>/           每个目录一个 skill，必须有 SKILL.md
 └── README.md
@@ -62,17 +62,22 @@ CC Switch → Skills → 从仓库安装，勾选需要的。装完 Source 应�
 
 CC Switch → Skills → 已安装 → 打开 WorkBuddy（或其他 agent）开关。**开关关着的 skill 不会投影到该 agent，等于没装。**
 
-**4. 设置环境变量**
+**4. 准备变量文件（比逐个设系统变量省事）**
 
-模板 `required_env` 里列出的变量必须先设好，否则相关 MCP 会被跳过。启动新终端让变量生效。
+```bash
+cp secrets.example.env secrets.env
+# 打开 secrets.env，只填你有值的那几行，留空的会被忽略
+```
+
+`secrets.env` 已在 `.gitignore` 里，不会进 git。真实系统环境变量优先级更高，两者可混用。
 
 **5. 安置 MCP 配置**
 
 ```bash
-uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --bootstrap-mcp
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --bootstrap-mcp --env-file secrets.env
 ```
 
-新机一定要带 `--bootstrap-mcp`：默认脚本只更新已存在的 MCP，数据库空的时候什么都不会建；带了这个开关才会按模板把 9 个 MCP 直接建出来，省掉在 CC Switch 里手加的麻烦。
+新机一定要带 `--bootstrap-mcp`：默认脚本只更新已存在的 MCP，数据库空的时候什么都不会建；带了这个开关才会按模板把缺失的 MCP 直接建出来，省掉在 CC Switch 里手加的麻烦。
 
 `--system-certs` 不能省，否则 `uv` 走系统证书链会报 `UnknownIssuer`。
 
@@ -113,7 +118,7 @@ git add -A && git commit -m "..." && git pull --rebase && git push
 ### B. 改 MCP 代码（server.py 等）
 
 ```bash
-python .tools/publish_mcp.py -m "fix: notion_search 支持分页"
+python .tools/publish.py -m "fix: notion_search 支持分页"
 ```
 
 脚本会 commit + push，并校验远端 HEAD 与本地一致（证明真的推上去了）。
@@ -212,11 +217,12 @@ skill 与 MCP server 同版本发布，跟 main 会描述出当前 server 不具
 | id | 运行形态 | 说明 |
 |---|---|---|
 | `notion-notes` | `uv run <raw URL>` | 代码在本仓库 `.mcp-servers/notion-notes/server.py`，本机不留副本 |
-| `rea` | `npx -y rea-agents@7.0.0 mcp` | npm 包，版本与 skill 同步 |
+| `rea` | `npx -y rea-agents@7.1.0 mcp` | npm 包，版本与 skill 同步 |
 | `context7` | HTTP | `https://mcp.context7.com/mcp`，需要 `CONTEXT7_API_KEY` |
 | `mysql-wttg` / `mysql-hdgt` / `mysql-zhgt` | `npx -y @pickstar-2002/mysql-mcp` | 数据库连接，变量见模板 `required_env` |
 | `mcpServers-mysql` | `uvx --from mysql-mcp-server` | 与 `mysql-wttg` 同库，另一种实现 |
-| `node_repl` | 本地二进制 | agent 自管，`install.py` 跳过 |
+| `cua-driver` | `${CUA_DRIVER_EXE} mcp` | 原生二进制，apply 时解析成本机绝对路径，**不依赖 PATH** |
+| `node_repl` | 本地二进制 | agent 自管（`managed_by: agent`），模板与 `install.py` 一律跳过，从不写入新机 |
 
 ---
 
@@ -248,23 +254,23 @@ cd "D:/My_Program/Ai Work_Space/My Skills"
 
 ### 10.2 新机器 · 初始化 MCP
 
-**新机免手加 MCP**：默认 `install.py` 只 UPDATE（库里没有的条目会跳过、提示"需先在 CC Switch 添加"）。加 `--bootstrap-mcp` 后，缺失的 MCP 会按模板配置直接 INSERT，新机不必再手动添加 9 个同名条目：
+**新机免手加 MCP**：默认 `install.py` 只 UPDATE（库里没有的条目会跳过、提示"需先在 CC Switch 添加"）。加 `--bootstrap-mcp` 后，缺失的 MCP 会按模板配置直接 INSERT，新机不必再一个个手动添加：
 
 ```bash
-uv run --system-certs .../install.py --bootstrap-mcp
+uv run --system-certs .../install.py --bootstrap-mcp --env-file secrets.env
 ```
 
-`--bootstrap-mcp` 只在条目不存在时建行；已存在的仍只更新，不会覆盖你在 CC Switch 里的自定义开关以外的东西。缺环境变量的条目（如 context7 缺 `CONTEXT7_API_KEY`）依然会跳过，设好变量重跑即可。
+`--bootstrap-mcp` 只在条目不存在时建行；已存在的仍只更新 `server_config`，**默认不动你在 CC Switch 里调的 agent 开关**（要强制对齐模板开关加 `--sync-enabled`）。缺变量的条目依然会跳过，补上变量重跑即可。
 
-1. 先设环境变量（模板 `required_env` 里列出的）：`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*`。**没设的条目会被静默跳过**，不会写进库
+1. 准备变量：复制 `secrets.example.env` 为 `secrets.env` 并填值，之后每条命令都带 `--env-file secrets.env`。也可直接用系统环境变量（优先级更高）。`CUA_DRIVER_EXE` 由脚本自动解析，不用填
 2. 要么带 `--bootstrap-mcp` 自动建，要么确认 CC Switch 里已有这些 MCP（不带该开关时只做 UPDATE）
 3. 先看一遍会做什么：
    ```bash
-   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --dry-run
+   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --dry-run --env-file secrets.env
    ```
 4. 确认 `skipped` 里没有"缺变量""需先添加"之后再执行：
    ```bash
-   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
+   uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --bootstrap-mcp --env-file secrets.env
    ```
 5. 重启会话 / 重连 MCP。客户端只在启动时拉取，不热替换进程
 
@@ -281,6 +287,7 @@ uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Swi
 ```
 
 - 装到哪：无仓库机器统一装到 `~/.workbuddy-mcps/`（`cua-driver-bin/` + `.cua-driver/`）；有仓库的维护机装到仓库旁同名目录。两条路径都不进 git
+- **不依赖 PATH**：模板里 cua-driver 的 `command` 是 `${CUA_DRIVER_EXE}`，apply 时被替换成实际 exe 的绝对路径。所以不用把 `cua-driver-bin` 加进 PATH，也不用重开终端
 - 二进制不入库：git 只存 skill 说明、MCP 配置与上游登记；56M 运行时交给官方渠道现拉，换机永远拿到官方最新版
 - 幂等：已装会跳过；`--skip-external` 可完全跳过外部检查。rea / mysql / context7 / notion-notes 只检查 `npx`/`uv`/`uv` 等运行时，不下载
 - 装完重启会话才生效（MCP 不热替换）
@@ -310,24 +317,13 @@ curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Re
 ### 10.3 维护机 · 改 skill 并发布
 
 1. 在仓库目录里改 `SKILL.md` 或附属文件。**不要改 `~/.cc-switch/skills/` 或 `~/.workbuddy/skills/`**
-2. 精准暂存，只加本次真正改的：
+2. 发布（提交 + push + 校验远端 HEAD 一条命令）：
    ```bash
-   git add -- skills/<skill-name>/
-   git diff --cached --name-only    # 确认暂存区干净，没混进别的东西
+   python .tools/publish.py -m "docs: <skill-name> 补 xxx 说明"
    ```
-3. 提交并同步远端：
-   ```bash
-   git commit -m "docs: <skill-name> 补 xxx 说明"
-   git pull --rebase                # 多机维护必做
-   git push origin main
-   ```
-4. 验证远端真的指向这个提交（本地 `origin/main` 只是缓存，不能只信它）：
-   ```bash
-   git rev-parse HEAD && git ls-remote origin refs/heads/main
-   ```
-   两个哈希一致才算成功
-5. 去 CC Switch：Skills → 已安装 → **「检查更新」→「更新」**
-6. 下次会话加载新内容
+   默认只提交工作区里真实存在的改动；`secrets.env` 这类密钥文件会被拦截。多机维护时先 `git pull --rebase` 再跑
+3. 去 CC Switch：Skills → 已安装 → **「检查更新」→「更新」**
+4. 下次会话加载新内容
 
 ---
 
@@ -347,7 +343,7 @@ curl -sL https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Re
    ```
 3. 一键发布（commit + push + 校验远端指针 + 若改了模板则自动回填 DB）：
    ```bash
-   python .tools/publish_mcp.py -m "fix: 改了什么"
+   python .tools/publish.py -m "fix: 改了什么"
    ```
 4. 重启会话。客户端按 raw URL 拉 `main` 上的最新代码，本机没有副本要同步
 
@@ -372,7 +368,7 @@ CDN 有几分钟缓存，push 完立刻重连可能还是旧版。
    ```
 5. 发布：
    ```bash
-   python .tools/publish_mcp.py -m "chore: 调整 xxx 配置"
+   python .tools/publish.py -m "chore: 调整 xxx 配置"
    ```
 6. 重启会话
 7. **其他机器**要重跑一次 §10.2 的第 3～4 步才拿到新配置。代码改动不用管，配置改动必须重跑
@@ -403,18 +399,13 @@ CDN 有几分钟缓存，push 完立刻重连可能还是旧版。
    }
    ```
    `env` 那三个是踩坑固化：证书中间链、本机代理。照抄别省
-5. **先去 CC Switch 里添加一条同名 MCP**（名字必须与模板 key 完全一致）。`install.py` 只 UPDATE，库里没有就跳过
-6. 发布并回填：
+5. **先去 CC Switch 里添加一条同名 MCP**（名字必须与模板 key 完全一致）。`install.py` 只 UPDATE，库里没有就跳过（新机带 `--bootstrap-mcp` 会自动建行，不用手加）
+6. 顺手在 §九 MCP 清单补一行，然后一次发布（提交 + push + 校验远端 + 回填数据库）：
    ```bash
-   python .tools/publish_mcp.py -m "feat: 新增 my-mcp"
+   python .tools/publish.py -m "feat: 新增 my-mcp"
    ```
-   先 push 再回填的顺序不能反——否则数据库里指向一个还不存在的 raw URL
+   `publish.py` 默认提交全仓库改动，所以文档可以一起发；先 push 再回填的顺序由脚本内置，不用手动控制
 7. 重启会话，确认新工具出现
-8. 补文档，单独提交（`publish_mcp.py` 只提交 `.mcp-servers/`）：
-   ```bash
-   # 在 §九 MCP 清单表加一行
-   git add README.md && git commit -m "docs: MCP 清单加 my-mcp" && git push
-   ```
 
 **其他机器**：CC 里加同名条目 → 设变量 → 重跑 §10.2 的 3～4 步。
 
@@ -449,27 +440,16 @@ CDN 有几分钟缓存，push 完立刻重连可能还是旧版。
 
 ### 10.8 维护机 · 第三方 MCP 升级（钉了版本的）
 
-只有钉了版本的才会“不自动更新”。当前钉版本的只有 `rea`（`rea-agents@7.0.0`），它和 skill 的 `synced_version` 必须成对升。
+只有钉了版本的才会"不自动更新"。当前钉版本的只有 `rea`（`rea-agents@7.1.0`），它和 skill 的 `synced_version` 必须成对升——**这条联动已由 `.upstream.json` 的 `mcp_binding` 声明、`sync_upstream.py` 自动执行**，不用再手动改模板版本号：
 
-1. 升 skill 到目标版本（同时更新登记表）：
-   ```bash
-   python .tools/sync_upstream.py --apply --version 7.1.0
-   ```
-2. 改模板里的版本号：
-   ```
-   "args": ["-y", "rea-agents@7.0.0", "mcp"]  →  rea-agents@7.1.0
-   ```
-3. 回填数据库：
-   ```bash
-   python .tools/install.py
-   ```
-4. 发布：
-   ```bash
-   python .tools/publish_mcp.py -m "chore: rea 升到 7.1.0"
-   ```
-5. 重启会话验证
+```bash
+python .tools/sync_upstream.py --dry-run   # 看要改什么
+python .tools/sync_upstream.py             # 一条龙：覆盖 skill → 改模板 → 发布 → 回填
+```
 
-只升 skill 不升 server，skill 会描述出当前 server 根本调不到的能力。宁可先升 server 再升 skill。
+两步都不需要再单独跑 `install.py` 或 `publish.py`。完成后重启会话验证。
+
+只升 skill 不升 server，skill 会描述出当前 server 根本调不到的能力。`version_policy: lock` 的条目已经把这条约束固化进流程；`version_policy: none` 的（如 cua-driver）只更新 skill 副本，不碰模板。
 
 没钉版本的（`@pickstar-2002/mysql-mcp`、`mysql-mcp-server`）每次启动拉 latest，属于不受控自动更新。要控住就在模板里加 `@x.y.z` / `==x.y.z`。
 
@@ -515,4 +495,4 @@ git rev-parse HEAD && git ls-remote origin refs/heads/main
 
 ### 10.10 幂等原则
 
-工作区干净、`ls-remote` 与 HEAD 一致、`diff -rq` 三处全绿，说明早已同步完成——**直接报告现状，不要重复 commit / push / 点更新**。`publish_mcp.py` 无改动时退出码是 `2`，不是失败。
+工作区干净、`ls-remote` 与 HEAD 一致、`diff -rq` 三处全绿，说明早已同步完成——**直接报告现状，不要重复 commit / push / 点更新**。`publish.py` 无改动时退出码是 `2`，不是失败。

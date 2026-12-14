@@ -24,7 +24,8 @@
     "MYSQL_ZHGT_USER": "mysql-zhgt 的用户",
     "MYSQL_ZHGT_PASSWORD": "mysql-zhgt 的密码",
     "MYSQL_ZHGT_DATABASE": "mysql-zhgt 的库名",
-    "USERPROFILE": "Windows 用户目录，通常系统已提供；apply 时自动取 Path.home()"
+    "USERPROFILE": "Windows 用户目录，通常系统已提供；apply 时自动取 Path.home()",
+    "CUA_DRIVER_EXE": "自动解析：cua-driver 可执行文件绝对路径（仓库旁 cua-driver-bin 或 ~/.workbuddy-mcps/cua-driver-bin）。无需手工设置；未安装时该 MCP 会被跳过并提示运行 --install-external"
   },
   "mcp_servers": {
     "mysql-zhgt": {
@@ -239,7 +240,7 @@
         "copilot": false,
         "workbuddy": false
       },
-      "description": null,
+      "description": "agent 自管（Codex 内置 node_repl，路径随安装版本变化）。模板保留条目仅作说明，install.py/apply 一律跳过，不写入新机数据库。",
       "managed_by": "agent"
     },
     "notion-notes": {
@@ -313,7 +314,7 @@
     "cua-driver": {
       "config": {
         "type": "stdio",
-        "command": "cua-driver",
+        "command": "${CUA_DRIVER_EXE}",
         "args": [
           "mcp"
         ],

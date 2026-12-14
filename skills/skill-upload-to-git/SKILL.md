@@ -58,9 +58,9 @@ skill 目录里放什么，取决于文件服务谁：
 | 脚本 | 作用 | 能否在无仓库的机器上跑 |
 |---|---|---|
 | `sync_upstream.py` | **第三方 skill 一条龙**（检查→覆盖→对齐 MCP 版本→commit→push→回填） | ❌ 只能在维护机 |
-| `publish_mcp.py` | 自写 MCP 代码一键发布到 git + 校验远端指针 | ❌ 只能在维护机 |
+| `publish.py` | **统一发布器**：任意改动 commit + push + 校验远端 + 模板变动回填（拦截 secrets） | ❌ 只能在维护机 |
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 | ✅ 模板可传 URL |
-| `install.py` | 环境检查 + 外部 MCP 运行时检查/安装 + MCP 回填（`--bootstrap-mcp` 可 INSERT）+ skill 安置状态 | ✅ 自动切远端模板 |
+| `install.py` | 环境检查 + 外部 MCP 运行时检查/安装 + MCP 回填（`--bootstrap-mcp` 可 INSERT，`--env-file` 读变量文件）+ skill 安置状态 | ✅ 自动切远端模板 |
 
 前两个脚本操作的是仓库本身（commit / push / 改工作区文件），**必须在维护机执行**。后两个只读模板、只写本机 `cc-switch.db`，所以能在任意机器上跑——`install.py` 会自动判断：仓库根有 `.git` 就用本地模板，否则从 `main` 的 raw URL 取。
 
@@ -73,7 +73,7 @@ skill 目录里放什么，取决于文件服务谁：
 | 有没有仓库 | 有，`D:/My_Program/Ai Work_Space/My Skills/` | **没有，不 clone** |
 | 改 skill / MCP | 在这里改，commit + push | 永远不改 |
 | 装 skill | — | CC Switch 绑仓库，从仓库安装 |
-| 装 MCP 配置 | 改完 push，本机跑 `publish_mcp.py` | 一条 `uv run <raw URL>` 命令 |
+| 装 MCP 配置 | 改完跑 `publish.py`（提交+push+校验+回填） | 一条 `uv run <raw URL> --bootstrap-mcp` 命令 |
 
 **其他机器上不存在"同步仓库"这个动作**：skill 由 CC 从仓库拉，MCP 代码由客户端从 raw URL 拉，脚本从 raw URL 现跑。本机不需要任何仓库文件。
 
@@ -96,17 +96,18 @@ git 里的 `server.py` **就是正在跑的那一份**——客户端每次启�
 ### 一条命令发布
 
 ```bash
-python "D:/My_Program/Ai Work_Space/My Skills/.tools/publish_mcp.py" -m "<改了什么>"
+python "D:/My_Program/Ai Work_Space/My Skills/.tools/publish.py" -m "<改了什么>"
 ```
 
-`publish_mcp.py` 会依次完成四件事：
+`publish.py` 会依次完成五件事：
 
-1. 列出 `.mcp-servers/` 下的改动（含新增未跟踪文件）
-2. `git add -A -- .mcp-servers` + commit + push
-3. `git ls-remote` 校验**远端 HEAD == 本地 HEAD**（证明远端真指向这个提交，不只是 push 没报错）
-4. 若改动含 `mcp.template.json`，自动调 `sync_mcp_template.py apply` 回填 `cc-switch.db`
+1. 收集工作区改动（`skills/`、`.mcp-servers/`、`.upstream.json`、文档都算），按类别分组展示
+2. **拦截疑似密钥文件**：`secrets.env` / `*.pem` / `*.key` 等名字命中就拒绝提交（`*.example.*` 放行）
+3. `git add -A` + commit + push（`-m` 省略时自动生成 message）
+4. `git ls-remote` 校验**远端 HEAD == 本地 HEAD**（证明远端真指向这个提交，不只是 push 没报错）
+5. 若改动含 `mcp.template.json`，自动调 `sync_mcp_template.py apply` 回填 `cc-switch.db`
 
-参数：`--dry-run` 只看会提交什么；`--no-db` 只推 git 不回填数据库；`--repo` / `--branch` / `--remote` / `--db` 覆盖默认值。
+参数：`--dry-run` 只看会提交什么；`--no-db` 只推 git 不回填数据库；`--no-push` 只 commit；`--paths <路径…>` 只发布指定范围；`--sync-enabled` 回填时用模板开关覆盖本机开关（默认保留本机开关）。
 
 退出码：`0` 成功 / `1` 失败 / `2` 无改动（幂等，无改动时不要重复提交）。
 
@@ -300,7 +301,7 @@ git 推送成功后，**由用户在 CC Switch 界面点一次更新**：
 
 **自写 MCP 不需要这一步**（客户端从 `main` 的 raw URL 自拉），也不要把 `.mcp-servers/*` 复制到 `~/.mcp-servers/`——那个目录已空，放进去不会被执行。
 
-若只改了 MCP 配置（模板），还要把模板回填到 CC 数据库：见 `MCP_TEMPLATE.md`（用 `publish_mcp.py` 发布时会自动做）。
+若只改了 MCP 配置（模板），还要把模板回填到 CC 数据库：见 `MCP_TEMPLATE.md`（用 `publish.py` 发布时会自动做）。
 
 ### 5. 用户在 CC Switch 勾选
 
