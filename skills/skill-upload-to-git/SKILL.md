@@ -57,8 +57,8 @@ skill 目录里放什么，取决于文件服务谁：
 
 | 脚本 | 作用 | 能否在无仓库的机器上跑 |
 |---|---|---|
-| `publish_mcp.py` | MCP 代码一键发布到 git + 校验远端指针 | ❌ 只能在维护机 |
-| `sync_upstream.py` | 第三方 skill 跟上游版本（读 `.upstream.json`） | ❌ 只能在维护机 |
+| `sync_upstream.py` | **第三方 skill 一条龙**（检查→覆盖→对齐 MCP 版本→commit→push→回填） | ❌ 只能在维护机 |
+| `publish_mcp.py` | 自写 MCP 代码一键发布到 git + 校验远端指针 | ❌ 只能在维护机 |
 | `sync_mcp_template.py` | MCP 配置模板 ↔ `cc-switch.db` 双向 | ✅ 模板可传 URL |
 | `install.py` | 环境检查 + 外部 MCP 运行时检查/安装 + MCP 回填（`--bootstrap-mcp` 可 INSERT）+ skill 安置状态 | ✅ 自动切远端模板 |
 
@@ -126,7 +126,7 @@ uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skil
 
 **注意**：远程模式依赖仓库公开。若把仓库改为私有，`uv run <raw URL>` 将因鉴权失败而无法启动 MCP——留在此模式就不要私有化。
 
-## 第三方 skill：跟上游版本走
+## 第三方 skill：一条龙跟上游
 
 仓库里有两类 skill，处理方式相反：
 
@@ -135,49 +135,65 @@ uv run --with "mcp>=2" --with Pillow python "D:/My_Program/Ai Work_Space/My Skil
 | 自建 | 直接放在仓库根 | 你/AI 直接改 | 无上游 |
 | 第三方 | 同样放根，但登记进 `.upstream.json` | **不要手改** | 整体覆盖 |
 
-`.upstream.json` 是第三方 skill 的上游登记表，一条记录长这样：
+`.upstream.json` 是唯一的登记表，既是上游来源，也声明配套 MCP 的版本关系。一条记录长这样：
 
 ```json
 "reverse-engineer-anything": {
   "kind": "npm",
   "package": "rea-agents",
   "subpath": "skills/reverse-engineer-anything",
-  "synced_version": "7.0.0",
-  "repo": "https://github.com/morluto/rea"
+  "synced_version": "7.1.0",
+  "repo": "https://github.com/morluto/rea",
+  "mcp_binding": { "mcp_id": "rea", "version_policy": "lock" }
 }
 ```
 
-`kind` 支持两种：
+- `kind`：`npm`（跟包版本，`synced_version` 记版本号）或 `git`（跟分支，`synced_commit` 记 sha，`ref` 默认 `main`）
+- `mcp_binding`：声明 skill 与配套 MCP 的版本关系，一条龙靠它决定要不要动模板
+  - `version_policy: lock`：skill 与 MCP server 同版本发布，更新时**自动把 `mcp.template.json` 里 `mcp_id` 的 `<package>@版本` 同步到新版本**（rea）
+  - `version_policy: none`：两者独立，skill 跟上游、MCP 二进制另管，模板不动（cua）
+  - 不填：纯 skill，无配套 MCP
 
-- `npm`：跟 npm 包版本，`synced_version` 记版本号
-- `git`：跟仓库分支，`synced_commit` 记 commit sha，`ref` 默认 `main`
-
-### 用法
+### 一条命令走完全流程
 
 ```bash
-python .tools/sync_upstream.py --check           # 只看有没有新版
-python .tools/sync_upstream.py --apply --dry-run # 下载并列文件差异
-python .tools/sync_upstream.py --apply           # 覆盖并更新登记表
+cd "D:/My_Program/Ai Work_Space/My Skills"
+python .tools/sync_upstream.py            # 一条龙（push 前确认）
 ```
 
-`--apply` 覆盖前会检查目标目录在 git 里是否干净，有未提交改动默认拒绝执行（防止吞掉你的修改），确认要丢再加 `--force`。`--only <name>` 只处理一个。
+触发后依次完成：探测上游 → 覆盖 skill 目录 → 按 `mcp_binding` 对齐模板版本 → 更新登记表 → 精准 commit + push + 校验远端 HEAD → 回填 `cc-switch.db` → 打印待办（CC 点更新、重启会话）。
+
+四个行为细节：
+
+- **skill 与模板是两个独立触发条件**。skill 版本落后 → 覆盖目录；模板版本漂移（skill 已最新但 `mcp.template.json` 里的 `<package>@版本` 对不上）→ 只改模板、不重复下载。所以"上次同步了 skill 却忘改模板"能被自动补上。
+- **回填只限本次动过的 MCP**（内部传 `--only <id>`），不会全量覆盖数据库里其他 MCP 的本地手工配置。
+- **非交互环境（Agent / CI）自动跳过 push 前确认**，等价 `--yes`；要停在 commit 前用 `--no-push`。
+- **单个 skill 探测失败不阻塞其他**（如 GitHub 临时不可达），只记一条错误，最后退出码为 1。
+
+常用开关：
+
+| 命令 | 用途 |
+|---|---|
+| `--check` | 只报有没有新版，不下载不落地 |
+| `--dry-run` | 下载并列文件差异 + 模板联动预览，不落地不推送 |
+| `--only <name>` | 只处理一个 skill |
+| `--yes` / `-y` | 跳过 push 前确认（全自动） |
+| `--no-push` | 落地+commit+回填，但不 push |
+| `--force` | 目标目录有未提交改动也强行覆盖 |
+| `--version X` | 指定 npm 版本，覆盖 latest |
+
+覆盖前会检查目标目录在 git 里是否干净，有未提交改动默认拒绝（防止吞掉你的修改）。回滚靠 git：`git diff` 看、`git checkout -- <目录>` 还原。
 
 ### 纯镜像，不做合并
 
-上游内容整体覆盖本地副本。**想定制就别登记在这里**，另存为自建 skill——否则下次跟进会被覆盖。回滚靠 git 本身：`git diff` 看改动，`git checkout -- <目录>` 还原。
-
-### 版本必须和 MCP 对齐
-
-skill 和它配套的 MCP server 是同一版本发布的。`sync_upstream.py` 会读 `~/.workbuddy/mcp.json` 里同一个包被锁定的版本，和上游 latest 不一致时给出提示——这时候用 `--version <锁定版本>` 跟着锁，否则 skill 会描述出当前 server 根本调不到的能力。
-
-rea 就是这种：官方 SKILL.md 原话是 `a skill installed from repository main may describe capabilities absent from an older npm release`。所以它跟 npm 版本，不跟 `morluto/rea` 的 main。
+上游内容整体覆盖本地副本。**想定制就别登记在这里**，另存为自建 skill——否则下次跟进会被覆盖。
 
 ### 收录一个新的第三方 skill
 
-1. 从上游取出 skill 目录，原样放到仓库根（目录名和 skill 名一致）
-2. 在 `.upstream.json` 的 `skills` 下加一条记录，字段照现有那条写
+1. 从上游取出 skill 目录，原样放到 `skills/` 下（目录名和 skill 名一致）
+2. 在 `.upstream.json` 的 `skills` 下加一条记录：`kind` / 来源 / `subpath` / 当前版本；有配套 MCP 就按上面的写法补 `mcp_binding`
 3. 跑 `sync_upstream.py --check` 确认版本对得上、差异为零
-4. 走下面的正常提交流程
+4. 跑 `sync_upstream.py` 一条龙完成首次同步与发布
 
 ## 其他机器：不 clone 仓库也能用
 
