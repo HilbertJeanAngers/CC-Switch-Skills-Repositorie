@@ -286,7 +286,7 @@
         "command": "npx",
         "args": [
           "-y",
-          "rea-agents@7.0.0",
+          "rea-agents@7.1.0",
           "mcp"
         ],
         "description": "REA 逆向工程工具集：反编译二进制、分析 JS/Electron/.NET/固件/网站，并通过 MCP 向 agent 提供带证据的分析结果"
