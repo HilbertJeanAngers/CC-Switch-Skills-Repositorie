@@ -69,8 +69,10 @@ CC Switch → Skills → 已安装 → 打开 WorkBuddy（或其他 agent）开�
 **5. 安置 MCP 配置**
 
 ```bash
-uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py
+uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --bootstrap-mcp
 ```
+
+新机一定要带 `--bootstrap-mcp`：默认脚本只更新已存在的 MCP，数据库空的时候什么都不会建；带了这个开关才会按模板把 9 个 MCP 直接建出来，省掉在 CC Switch 里手加的麻烦。
 
 `--system-certs` 不能省，否则 `uv` 走系统证书链会报 `UnknownIssuer`。
 
@@ -246,8 +248,16 @@ cd "D:/My_Program/Ai Work_Space/My Skills"
 
 ### 10.2 新机器 · 初始化 MCP
 
+**新机免手加 MCP**：默认 `install.py` 只 UPDATE（库里没有的条目会跳过、提示"需先在 CC Switch 添加"）。加 `--bootstrap-mcp` 后，缺失的 MCP 会按模板配置直接 INSERT，新机不必再手动添加 9 个同名条目：
+
+```bash
+uv run --system-certs .../install.py --bootstrap-mcp
+```
+
+`--bootstrap-mcp` 只在条目不存在时建行；已存在的仍只更新，不会覆盖你在 CC Switch 里的自定义开关以外的东西。缺环境变量的条目（如 context7 缺 `CONTEXT7_API_KEY`）依然会跳过，设好变量重跑即可。
+
 1. 先设环境变量（模板 `required_env` 里列出的）：`NOTION_TOKEN`、`CONTEXT7_API_KEY`、`MYSQL_*`。**没设的条目会被静默跳过**，不会写进库
-2. 确认 CC Switch 里已经有这些 MCP。`install.py` 只做 UPDATE，库里没有的条目它插不进去
+2. 要么带 `--bootstrap-mcp` 自动建，要么确认 CC Switch 里已有这些 MCP（不带该开关时只做 UPDATE）
 3. 先看一遍会做什么：
    ```bash
    uv run --system-certs https://raw.githubusercontent.com/HilbertJeanAngers/CC-Switch-Skills-Repositorie/main/.tools/install.py --dry-run

@@ -321,11 +321,25 @@ def fill(obj, resolvers):
     return walk(obj), missing
 
 
-def apply_template(db_path: Path, doc: dict, dry_run: bool):
-    """把模板写进 cc-switch.db，返回 (rc, changed, skipped, missing_env)。"""
+def table_columns(con, table: str) -> list[str]:
+    return [r[1] for r in con.execute(f"pragma table_info({table})")]
+
+
+def apply_template(db_path: Path, doc: dict, dry_run: bool, bootstrap: bool = False):
+    """把模板写进 cc-switch.db，返回 (rc, changed, skipped, missing_env)。
+
+    bootstrap=True 时对数据库里不存在的 MCP 直接 INSERT 一行（用模板配置），
+    省掉新机在 CC Switch 里手动添加 9 个同名 MCP 的步骤。默认 False 保持
+    「只 UPDATE 不 INSERT」的原有行为。
+    """
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
     existing = read_rows(con)
+    cols = table_columns(con, "mcp_servers")
+    enabled_cols = [c for c in cols if c.startswith("enabled_")]
+    base_cols = [c for c in ("id", "name", "server_config", "description", "homepage",
+                             "docs", "tags") if c in cols]
+    created = []
 
     resolvers = {"USERPROFILE": str(Path.home()).replace("\\", "/")}
     for key in (doc.get("required_env") or {}):
@@ -350,7 +364,31 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool):
             skipped.append((mid, "缺变量 " + ",".join(sorted(missing))))
             continue
         if mid not in existing:
-            skipped.append((mid, "本机 DB 无此 MCP，需先在 CC Switch 里添加"))
+            if not bootstrap:
+                skipped.append((mid, "本机 DB 无此 MCP，需先在 CC Switch 里添加（或加 --bootstrap-mcp）"))
+                continue
+            # bootstrap：新建一行。名字/配置来自模板，开关取模板 enabled（未列出的 agent 一律 0）
+            values = {
+                "id": mid,
+                "name": item.get("name") or mid,
+                "server_config": json.dumps(cfg, ensure_ascii=False),
+                "description": item.get("description"),
+                "homepage": item.get("homepage"),
+                "docs": item.get("docs"),
+                "tags": json.dumps(item.get("tags") or [], ensure_ascii=False),
+            }
+            for ec in enabled_cols:
+                agent = ec[len("enabled_"):]
+                values[ec] = 1 if (item.get("enabled") or {}).get(agent) else 0
+            use_cols = [c for c in cols if c in values]
+            ph = ",".join("?" for _ in use_cols)
+            if not dry_run:
+                con.execute(
+                    f"insert into mcp_servers ({','.join(use_cols)}) values ({ph})",
+                    [values[c] for c in use_cols],
+                )
+            created.append(mid)
+            changed.append(mid)
             continue
         if not dry_run:
             con.execute("update mcp_servers set server_config=? where id=?",
@@ -366,6 +404,8 @@ def apply_template(db_path: Path, doc: dict, dry_run: bool):
 
     print("dry-run" if dry_run else "applied")
     print("  changed:", ", ".join(changed) if changed else "(none)")
+    if created:
+        print(f"  {'would create' if dry_run else 'created'}:", ", ".join(created))
     for mid, why in skipped:
         print("  skipped:", mid, "-", why)
     if missing_all:
@@ -409,6 +449,8 @@ def main():
     ap.add_argument("--template", default=None,
                     help="模板路径或 URL；默认本地有就用本地，否则用远端")
     ap.add_argument("--skip-mcp", action="store_true", help="只做检查，不写数据库")
+    ap.add_argument("--bootstrap-mcp", action="store_true",
+                    help="对数据库里不存在的 MCP 直接 INSERT（新机免手动添加），默认只 UPDATE")
     ap.add_argument("--install-external", action="store_true",
                     help="下载安装外部原生 MCP 二进制（默认只检查不安装）")
     ap.add_argument("--skip-external", action="store_true",
@@ -494,7 +536,7 @@ def main():
     elif doc is None:
         print("  跳过：模板未取到")
     else:
-        rc, _, _, _ = apply_template(db, doc, dry)
+        rc, _, _, _ = apply_template(db, doc, dry, bootstrap=args.bootstrap_mcp)
 
     print("\n=== skill 状态 ===")
     if args.external_only:
@@ -516,9 +558,10 @@ def main():
 
     print("\n=== 完成后的动作 ===")
     print("  1. 设好上面列出的环境变量（缺变量的 MCP 本次不会写入）")
-    print("  2. 外部 MCP 二进制缺项：带 --install-external 重跑；装完重启会话")
-    print("  3. 重启会话 / 重连 MCP：客户端只在启动时拉取，不热替换运行中的进程")
-    print("  4. 维护机上改了东西：push 后在 CC 里点「检查更新 → 更新」")
+    print("  2. 新机首次配置：带 --bootstrap-mcp 让缺失的 MCP 按模板自动建行")
+    print("  3. 外部 MCP 二进制缺项：带 --install-external 重跑；装完重启会话")
+    print("  4. 重启会话 / 重连 MCP：客户端只在启动时拉取，不热替换运行中的进程")
+    print("  5. 维护机上改了东西：push 后在 CC 里点「检查更新 → 更新」")
 
     sys.exit(1 if (rc or problems or ext_problems) else 0)
 
