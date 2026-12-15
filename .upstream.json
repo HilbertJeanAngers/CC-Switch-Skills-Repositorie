@@ -4,7 +4,7 @@
     "policy": "纯镜像：sync_upstream.py 用上游内容整体覆盖本地副本，不做三路合并。要定制就不要放进这里，改为自建 skill。",
     "usage": "python .tools/sync_upstream.py --check   # 只看有没有新版\npython .tools/sync_upstream.py            # 一条龙：同步+对齐模板+commit+push+回填\npython .tools/sync_upstream.py --dry-run  # 预览改动",
     "mcp_binding": "声明 skill 与配套 MCP 的版本关系。version_policy=lock 时，一条龙会把 mcp.template.json 里 mcp_id 的 <package>@版本 同步到 skill 版本；none 表示两者独立不动模板；不填表示纯 skill 无配套 MCP。未来新增有配套 MCP 的第三方 skill 时照此加一条即可。",
-    "updated": "2026-12-14"
+    "updated": "2026-12-15"
   },
   "skills": {
     "reverse-engineer-anything": {
@@ -30,6 +30,19 @@
       "last_synced": "2026-12-14",
       "mcp_binding": {
         "mcp_id": "cua-driver",
+        "version_policy": "none"
+      }
+    },
+    "context7-mcp": {
+      "kind": "git",
+      "repo": "https://github.com/upstash/context7",
+      "ref": "master",
+      "subpath": "skills/context7-mcp",
+      "note": "Context7 官方 agent skill，来自 upstash/context7 主仓库（默认分支是 master，不是 main）。此前仓库里那份是 2026-11-21 批量加入的旧版简化改写，缺官方的 version 参数用法；2026-12-15 换成官方原文并登记跟进。MCP 侧是托管 HTTP 端点 https://mcp.context7.com/mcp（服务端 Upstash 自管、无本地版本号），skill 与 MCP 版本独立，故 mcp_binding 为 none。官方同仓另有 context7-cli / find-docs 两个 skill，暂不纳入。",
+      "synced_commit": "9ff8295b8bb4a2be626396ad502943d98c291dad",
+      "last_synced": "2026-12-15",
+      "mcp_binding": {
+        "mcp_id": "context7",
         "version_policy": "none"
       }
     }
