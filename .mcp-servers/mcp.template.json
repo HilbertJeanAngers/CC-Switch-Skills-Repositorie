@@ -257,8 +257,8 @@
         ],
         "env": {
           "UV_SYSTEM_CERTS": "1",
-          "NO_PROXY": "*",
-          "no_proxy": "*"
+          "HTTP_PROXY": "http://127.0.0.1:7890",
+          "HTTPS_PROXY": "http://127.0.0.1:7890"
         },
         "description": "通用 Notion 笔记工具集：搜索/读取页面、图片补注释、知识库重建、备份恢复"
       },
