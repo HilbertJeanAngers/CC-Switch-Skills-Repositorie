@@ -46,6 +46,14 @@ skill 由 CC Switch 从这里拉取安装，MCP 服务端代码由客户端按 r
 
 前提：已安装 CC Switch，并已登录。
 
+> **git 代理**：本机 git 全局配置固定走 `http://127.0.0.1:7890`（`~/.gitconfig` 的 `http.proxy` / `https.proxy`）。
+> 新机如果代理端口不同，改成自己的端口；没有代理就先取消这两项：
+> ```bash
+> git config --global --unset http.proxy
+> git config --global --unset https.proxy
+> ```
+> 脚本里的 git 子进程会自动继承全局配置，不需要单独设置。
+
 **1. 绑定仓库**
 
 CC Switch → 仓库管理 → 添加本仓库：
@@ -185,6 +193,7 @@ skill 与 MCP server 同版本发布，跟 main 会描述出当前 server 不具
    而「其他机器」正是最容易出这种问题的地方。改它的时候别拆成多文件。
 5. **`skill-upload-to-git` 是维护本仓库的 skill。** 它管的是复刻、同步、发布流程本身。
 6. **代理会缓存 raw 内容。** 怀疑拿到旧版时，先看脚本打印的「模板来源」，再确认是不是走了代理缓存。
+7. **git 一律走本地代理 `http://127.0.0.1:7890`。** 已写入 `~/.gitconfig` 的 `http.proxy` / `https.proxy`，脚本里的 git 子进程自动继承。不要直连 GitHub，也不要用系统环境里的其他代理端口（实测 58153 对 GitHub 返回 502）。新机端口不同时改这一处即可。
 
 ---
 
