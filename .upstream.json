@@ -1,5 +1,5 @@
 {
-    "_meta": {
+  "_meta": {
     "purpose": "第三方 skill 的上游登记表。本仓库是唯一真相源，这里记录哪些目录来自外部、以及跟到哪个版本。",
     "policy": "纯镜像：sync_upstream.py 用上游内容整体覆盖本地副本，不做三路合并。要定制就不要放进这里，改为自建 skill。",
     "usage": "python .tools/sync_upstream.py --check   # 只看有没有新版\npython .tools/sync_upstream.py            # 一条龙：同步+对齐模板+commit+push+回填\npython .tools/sync_upstream.py --dry-run  # 预览改动",
@@ -26,8 +26,8 @@
       "ref": "main",
       "subpath": "libs/cua-driver/rust/Skills/cua-driver",
       "note": "第三方 computer-use 驱动 Cua Driver 的 agent skill 包，来自 trycua/cua 主仓库（非独立 npm skill 包），故登记为 git 类型跟 main commit。MCP 侧是本机二进制 cua-driver mcp（官方安装脚本分发，不走 npm/uvx），故 mcp_binding 为 none。skill 包版本标识其源发布版本，与运行中的 daemon 版本可能不同（官方原文：This pack's version identifies its source release, not the running daemon）。",
-      "synced_commit": "35a52b1cc816f6b4f227ada223587ea7f91a4c53",
-      "last_synced": "2026-12-14",
+      "synced_commit": "65c84a97cd518173aab66e9f4b4189cd1a353f92",
+      "last_synced": "2026-12-15",
       "mcp_binding": {
         "mcp_id": "cua-driver",
         "version_policy": "none"
