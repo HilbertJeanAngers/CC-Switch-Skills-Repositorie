@@ -4,37 +4,32 @@ Notion 笔记的**能力中枢（大脑）**——唯一持有 Notion 访问能�
 
 **架构分工（2026-11-23 标准化）**：本 MCP 是"大脑"，提供全部能力；`notion-course-notes` skill 是"手"，只承载流程判断与场景话术，**不含任何脚本、不自行访问 API**。两者职责不重叠，所有 Notion 读写必须经由此处。
 
-## 它能做什么（10 个工具）
+## 它能做什么（5 个工具，17 项能力）
+
+对外只暴露 5 个工具，原 17 项能力全部保留，按 `mode` / `action` 分流（内部实现与行为与原独立工具一致）：
 
 | 工具 | 用途 |
 |---|---|
-| `notion_search` | 搜索/列出 Notion 页面 |
-| `notion_read_page` | 读取页面块结构（含折叠状态） |
-| `notion_analyze_images` | 找出页面里缺文字注释的"裸图" |
-| `notion_download_image` | 下载图片到本地供 agent 看图识别 |
-| `notion_insert_caption` | 在指定图片前插入注释文字 |
-| `notion_append_blocks` | 追加任意块（标题/代码/折叠标题等），用于知识库重建 |
-| `notion_append_table` | 插入真表格（table 块），支持表头、单元格颜色 |
-| `notion_highlight` | 给指定块的关键词上色（默认红字），保留原格式 |
-| `notion_backup_page` | 改动前备份页面 |
-| `notion_archive_page` | 把页面移入 Notion 回收站（可恢复） |
-| `notion_restore_page` | 撤销归档，或按记录批量恢复 |
-| `notion_get_style_guide` | 返回本目录权威注释/布局风格规则 |
+| `notion_search(query, limit)` | 搜索/列出 Notion 页面 |
+| `notion_read(mode, page_ref, max_blocks)` | `mode="blocks"` 读页面块结构（含折叠状态）；`mode="images"` 找出缺文字注释的"裸图"；`mode="style"` 取权威风格与折叠规则 |
+| `notion_image(action, ...)` | `action="download"` 下载图片到本地供 agent 看图识别；`action="caption"` 在指定图片前插入注释文字 |
+| `notion_write(action, ...)` | `action="append"` 追加任意块（标题/代码/折叠标题等）；`action="table"` 插入真表格（table 块，支持表头、单元格颜色）；`action="update"` 原地更新块（改文字/折叠状态）；`action="highlight"` 给指定块关键词上色（默认红字，保留原格式）；`action="nest"` 把块复制进折叠标题并删原块；`action="move"` 原地重排块 |
+| `notion_manage(action, ...)` | `action="backup"` 改动前备份页面；`action="archive"` 把页面移入 Notion 回收站（可恢复）；`action="restore_page"` 撤销归档；`action="delete_blocks"` 原地归档块（可恢复）；`action="restore_blocks"` 恢复被归档的块 |
 
 **关键：令牌不用在客户端填。** server 会先从环境变量 `NOTION_TOKEN` 读，读不到自动回退到 Windows 用户注册表——已在 `HKCU\Environment` 设好，所以下面所有配置都**不需要写 key**。
 
 ## 通用调用流程（给 agent 的提示词参考）
 
 ```
-1. notion_get_style_guide            → 了解注释/折叠风格规则
-2. notion_search("前端")              → 定位页面，拿到 page_id
-3. notion_analyze_images(page_id)     → 找出裸图（bare=true），拿到编号和 block_id
-4. notion_download_image(url)         → 下载裸图，看图识别内容
-5. notion_insert_caption(page_id, image_block_id, "知识点名")  → 逐张补注释
-（改动前先 notion_backup_page(page_id) 留底）
+1. notion_read(mode="style")                     → 了解注释/折叠风格规则
+2. notion_search("前端")                          → 定位页面，拿到 page_id
+3. notion_read(mode="images", page_ref=page_id)  → 找出裸图（bare=true），拿到编号和 block_id
+4. notion_image(action="download", url=...)      → 下载裸图，看图识别内容
+5. notion_image(action="caption", page_ref=page_id, image_block_id=..., text="知识点名")  → 逐张补注释
+（改动前先 notion_manage(action="backup", page_ref=page_id) 留底）
 ```
 
-纯文字笔记整理则跳过 3-5，用 `notion_read_page` 了解结构后，`notion_append_blocks` 重建。
+纯文字笔记整理则跳过 3-5，用 `notion_read(mode="blocks", page_ref=...)` 了解结构后，`notion_write(action="append", ...)` 重建。
 
 ## 各 agent 接入配置
 
@@ -85,7 +80,7 @@ args = ["run", "--with", "mcp>=2", "--with", "Pillow", "python", "C:/Users/12345
 
 ## 风格配置
 
-风格规则在 `STYLE.md`（本目录，**唯一权威来源**）。改注释风格只动这个文件，全局生效；`notion_get_style_guide` 只读这里。skill 侧不存放风格文件，避免两处不一致。
+风格规则在 `STYLE.md`（本目录，**唯一权威来源**）。改注释风格只动这个文件，全局生效；`notion_read(mode="style")` 只读这里。skill 侧不存放风格文件，避免两处不一致。
 
 ## 迁移到别的电脑
 
@@ -100,3 +95,4 @@ args = ["run", "--with", "mcp>=2", "--with", "Pillow", "python", "C:/Users/12345
 - 2026-11-20 端到端测试通过：8 工具注册、search/analyze/read/style 实测成功、注册表 token 回退验证通过
 - 2026-11-21 移植性改造：改用 uv 现拉依赖，去掉硬编码 Python 路径，实测通过
 - 2026-11-23 标准化改造：新增 archive/restore 工具（共 10 个）；STYLE.md 成为大脑侧唯一权威源；skill 重写为纯流程手册，删除其 7 个重复脚本，职责不再重叠。备份：`~/.notion-refactor-backup-20261123-095418/`
+- 2026-12-15 工具整合：17 个独立工具合并为 5 个统一入口（`notion_search` / `notion_read` / `notion_image` / `notion_write` / `notion_manage`），原 17 项能力与内部实现全部保留，仅按 `mode`/`action` 分流；`notion-course-notes` skill 与 `STYLE.md` 内的工具调用已同步更新。

@@ -39,13 +39,19 @@ server = MCPServer(
     instructions=(
         "Notion 能力中枢（大脑）：所有 Notion 访问的唯一出入口，凭据与 API 细节都在此处，"
         "不要自行用 curl / 脚本直连 Notion API。\n"
-        "工具：notion_search、notion_read_page、notion_analyze_images、notion_download_image、"
-        "notion_insert_caption、notion_append_blocks、notion_append_table、notion_highlight、"
-        "notion_backup_page、notion_archive_page、notion_restore_page、notion_get_style_guide、"
-        "notion_delete_blocks、notion_update_block、notion_nest_blocks、notion_move_blocks。\n"
-        "表格用 notion_append_table（真表格块）；关键词上色用 notion_highlight。\n"
+        "对外只暴露 5 个工具（能力不减，按 mode/action 分流）：\n"
+        "1) notion_search(query, limit)：搜索/列出页面。\n"
+        "2) notion_read(mode, page_ref, max_blocks)：mode=blocks 读块结构（默认）；mode=images 找裸图；mode=style 取风格规则。\n"
+        "3) notion_image(action, ...)：action=download 下载图片(url, name)；action=caption 在图前插注释(page_ref, image_block_id, text, block_type)。\n"
+        "4) notion_write(action, ...)：append 追加块(page_ref, blocks)｜table 插表格(page_ref, rows, ...)｜"
+        "update 改块(block_id, patch)｜highlight 关键词上色(block_ids, keywords, color)｜"
+        "nest 嵌套进折叠标题(heading_block_id, block_ids)｜move 重排(block_ids, after_block_id)。update/nest/move 支持 dry_run。\n"
+        "5) notion_manage(action, ...)：backup 备份(page_ref, output_path)｜archive 归档(page_ids)｜"
+        "restore_page 撤销归档(page_ids, from_archive_log)｜delete_blocks 归档块(block_ids, dry_run)｜"
+        "restore_blocks 恢复块(block_ids, from_log)。\n"
+        "表格用 notion_write(action='table')（真表格块）；关键词上色用 notion_write(action='highlight')。\n"
         "场景流程由 notion-course-notes skill（手）决定；本 MCP 只提供能力，不做流程判断。\n"
-        "通用约定：改动前先 notion_backup_page；风格与折叠规则先 notion_get_style_guide。"
+        "通用约定：改动前先 notion_manage(action='backup', page_ref=...)；风格与折叠规则先 notion_read(mode='style')。"
     ),
 )
 
@@ -280,6 +286,7 @@ def font(size, bold=False):
 
 
 # ================= MCP 工具 =================
+# 内部实现函数（不带 @server.tool()，由下方 4 个统一入口按 mode/action 调用）
 
 @server.tool()
 def notion_search(query: str = "", limit: int = 20) -> str:
@@ -300,7 +307,6 @@ def notion_search(query: str = "", limit: int = 20) -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_read_page(page_ref: str, max_blocks: int = 200) -> str:
     """读取页面的块结构（含标题层级与文本），用于了解现有内容和组织方式。
     page_ref 可以是页面标题关键词或页面 ID。返回 JSON：{ok,page_id,title,blocks:[...]}。"""
@@ -324,12 +330,11 @@ def notion_read_page(page_ref: str, max_blocks: int = 200) -> str:
                        "block_count": len(blocks), "blocks": blocks}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_analyze_images(page_ref: str) -> str:
     """分析页面里所有图片，找出"前面没有文字说明"的裸图（需要补注释的图）。
     这是给网课/图文笔记补注释的入口。返回 JSON：
     {ok,page_id,images:[{n,block_id,parent_id,section,label,bare,url}]}，n 是图片编号。
-    裸图 bare=true 表示缺注释。拿到编号后可 notion_download_image 看图，再 notion_insert_caption 补文字。"""
+    裸图 bare=true 表示缺注释。拿到编号后用 notion_image(action="download", url=...) 看图，再用 notion_image(action="caption", ...) 补文字。"""
     ok, page = resolve_page(page_ref)
     if not ok:
         return json.dumps({"ok": False, "error": page}, ensure_ascii=False)
@@ -367,9 +372,8 @@ def notion_analyze_images(page_ref: str) -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_download_image(url: str, name: str = "") -> str:
-    """下载一张图片（通常是 notion_analyze_images 返回的 url）到本地临时目录，
+    """下载一张图片（通常是 notion_read(mode="images") 返回的 url）到本地临时目录，
     返回本地绝对路径，供 agent 的看图工具查看以识别图中知识点。
     注意：Notion 图片 URL 带签名会过期，需要时重新 analyze 获取新 url。"""
     if not url:
@@ -396,7 +400,6 @@ def notion_download_image(url: str, name: str = "") -> str:
         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_insert_caption(page_ref: str, image_block_id: str, text: str,
                           block_type: str = "paragraph") -> str:
     """在指定图片"前面"插入一行注释文字。image_block_id 来自 notion_analyze_images。
@@ -438,7 +441,6 @@ def notion_insert_caption(page_ref: str, image_block_id: str, text: str,
     return json.dumps({"ok": False, "error": data}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_append_blocks(page_ref: str, blocks: str) -> str:
     """向页面末尾追加任意块（通用写入能力：知识库重建、加章节、加表格前的段落等）。
     blocks 是 JSON 数组字符串，每项形如 {"type":"h1","text":"一、简介","toggleable":true}。
@@ -465,7 +467,6 @@ def notion_append_blocks(page_ref: str, blocks: str) -> str:
     return json.dumps({"ok": False, "error": data}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_backup_page(page_ref: str, output_path: str = "") -> str:
     """改动前备份页面完整内容到本地 JSON（可恢复）。page_ref 为标题或 ID。
     output_path 省略则自动存到临时目录。返回 {ok,path,block_count}。"""
@@ -498,7 +499,6 @@ def notion_backup_page(page_ref: str, output_path: str = "") -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_get_style_guide() -> str:
     """返回注释/布局的权威风格规则（STYLE.md，唯一来源）。
     给图片补注释或整理笔记前先调用，确保风格一致（如一级标题必须折叠、标题不写废话后缀等）。
@@ -528,7 +528,6 @@ def notion_get_style_guide() -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_archive_page(page_ids: str, remember: bool = True) -> str:
     """把页面移入 Notion 回收站（archived=true，不永久删除）。page_ids 为逗号分隔的 ID。
     remember=true 时把 ID 记入 %TEMP%/notion_archived_ids.json，供 notion_restore_page 批量撤销。
@@ -559,7 +558,6 @@ def notion_archive_page(page_ids: str, remember: bool = True) -> str:
                        "failed": failed, "log": done}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_restore_page(page_ids: str, from_archive_log: bool = False) -> str:
     """恢复被归档（移入回收站）的 Notion 页面：把 archived 置回 false。
     page_ids 是逗号分隔的页面 ID；from_archive_log=true 时从 %TEMP%/notion_archived_ids.json
@@ -659,7 +657,6 @@ def _log_deleted(ids, logged):
     logged.append(path.replace("\\", "/"))
 
 
-@server.tool()
 def notion_delete_blocks(block_ids: str, dry_run: bool = False) -> str:
     """原地删除（归档）指定块，同步记录到 %TEMP%/notion_deleted_block_ids.json 供批量恢复。
     block_ids 为逗号分隔的块 ID。dry_run=true 只校验不删除。返回 {ok,deleted,failed,log}。
@@ -684,7 +681,6 @@ def notion_delete_blocks(block_ids: str, dry_run: bool = False) -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_restore_blocks(block_ids: str = "", from_log: bool = False) -> str:
     """恢复被 notion_delete_blocks 归档的块。from_log=true 从记录文件全量恢复；
     或传逗号分隔 block_ids。返回 {ok,restored,failed}。"""
@@ -718,7 +714,6 @@ def notion_restore_blocks(block_ids: str = "", from_log: bool = False) -> str:
                       ensure_ascii=False)
 
 
-@server.tool()
 def notion_update_block(block_id: str, patch: str, dry_run: bool = False) -> str:
     """原地更新一个块。patch 是 JSON 对象字符串，形如
     {"heading_1":{"is_toggleable":true}} 或 {"paragraph":{"rich_text":[{"type":"text","text":{"content":"新文字"}}]}}。
@@ -740,7 +735,6 @@ def notion_update_block(block_id: str, patch: str, dry_run: bool = False) -> str
     return json.dumps({"ok": False, "error": data, "block_id": block_id}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_nest_blocks(heading_block_id: str, block_ids: str, dry_run: bool = False) -> str:
     """解决"折叠标题塞不进子块"：把指定的同级块**复制进**可折叠标题的 children，
     校验复制成功后才删除原块（先复制后删，永不先删）。适用于 heading_1/2/3 与 toggle 块。
@@ -804,7 +798,6 @@ def notion_nest_blocks(heading_block_id: str, block_ids: str, dry_run: bool = Fa
                        "log": okd.get("log", []), "dry_run": dry_run}, ensure_ascii=False)
 
 
-@server.tool()
 def notion_move_blocks(block_ids: str, after_block_id: str, dry_run: bool = False) -> str:
     """原地重排：把 block_ids 按顺序移动到 after_block_id 之后（同一父块内）。
     实现为"复制到目标位置 → 校验 → 删原块"，不先删。after_block_id 为空表示移到末尾。
@@ -867,7 +860,6 @@ def _cell_rich(v):
     return [{"type": "text", "text": {"content": str(v)}}]
 
 
-@server.tool()
 def notion_append_table(page_ref: str, rows: str, has_column_header: bool = True,
                         has_row_header: bool = False, after_block_id: str = "") -> str:
     """在页面末尾（或指定块之后）插入一张真表格（Notion table block，非文本模拟）。
@@ -964,7 +956,6 @@ def _highlight_rich(rich, ranges, color):
     return out
 
 
-@server.tool()
 def notion_highlight(block_ids: str, keywords: str, color: str = "red") -> str:
     """给指定块里的关键词加颜色（默认红色文字），保留原有加粗/斜体/链接/颜色。
     block_ids 逗号分隔；keywords 用 | 分隔多个（如 "装|跑"）。
@@ -982,7 +973,7 @@ def notion_highlight(block_ids: str, keywords: str, color: str = "red") -> str:
             continue
         btype = blk.get("type")
         if btype == "table_row":
-            failed.append({"id": bid, "error": "表格单元格请用 notion_append_table 的 color 字段"})
+            failed.append({"id": bid, "error": "表格单元格请用 notion_write(action='table', rows=...) 的 color 字段"})
             continue
         body = blk.get(btype) or {}
         rich = body.get("rich_text") or []
@@ -1002,6 +993,105 @@ def notion_highlight(block_ids: str, keywords: str, color: str = "red") -> str:
         else:
             failed.append({"id": bid, "error": res.get("message", str(res))})
     return json.dumps({"ok": len(failed) == 0, "updated": updated, "failed": failed},
+                      ensure_ascii=False)
+
+
+# ================= 统一入口（4 个工具汇聚 16 项能力；上面的内部函数不再单独暴露） =================
+
+@server.tool()
+def notion_read(page_ref: str = "", mode: str = "blocks", max_blocks: int = 200) -> str:
+    """读取类统一入口。mode 取值：
+    - "blocks"（默认）：读取页面块结构（含层级与折叠标记），需要 page_ref；max_blocks 控制上限。
+    - "images"：分析页面内所有图片，找出缺文字注释的裸图（返回 n/block_id/parent_id/section/label/bare/url），需要 page_ref。
+    - "style"：返回权威风格规则（STYLE.md），无需 page_ref。
+    返回对应操作原本的 JSON 结果；未知 mode 返回 {ok:false,error,supported}。"""
+    m = (mode or "blocks").strip().lower()
+    if m == "blocks":
+        if not (page_ref or "").strip():
+            return json.dumps({"ok": False, "error": "mode=blocks 需要传 page_ref"}, ensure_ascii=False)
+        return notion_read_page(page_ref, max_blocks)
+    if m == "images":
+        if not (page_ref or "").strip():
+            return json.dumps({"ok": False, "error": "mode=images 需要传 page_ref"}, ensure_ascii=False)
+        return notion_analyze_images(page_ref)
+    if m == "style":
+        return notion_get_style_guide()
+    return json.dumps({"ok": False, "error": f"未知 mode: {mode}",
+                       "supported": ["blocks", "images", "style"]}, ensure_ascii=False)
+
+
+@server.tool()
+def notion_image(action: str, url: str = "", name: str = "", page_ref: str = "",
+                 image_block_id: str = "", text: str = "", block_type: str = "paragraph") -> str:
+    """图片类统一入口。action 取值：
+    - "download"：下载图片(url, name) 到本地临时目录并返回路径（含放大版 large_path）。
+    - "caption"：在指定图片正前方插入注释(page_ref, image_block_id, text, block_type=paragraph/h2/h3/callout)，内置防重复。
+    返回对应操作原本的 JSON 结果；未知 action 返回 {ok:false,error,supported}。"""
+    a = (action or "").strip().lower()
+    if a == "download":
+        return notion_download_image(url, name)
+    if a == "caption":
+        return notion_insert_caption(page_ref, image_block_id, text, block_type)
+    return json.dumps({"ok": False, "error": f"未知 action: {action}",
+                       "supported": ["download", "caption"]}, ensure_ascii=False)
+
+
+@server.tool()
+def notion_write(action: str, page_ref: str = "", blocks: str = "", rows: str = "",
+                 has_column_header: bool = True, has_row_header: bool = False,
+                 after_block_id: str = "", block_id: str = "", block_ids: str = "",
+                 patch: str = "", keywords: str = "", color: str = "red",
+                 heading_block_id: str = "", dry_run: bool = False) -> str:
+    """写入/编辑类统一入口。action 取值：
+    - "append"：向页面末尾追加块（page_ref, blocks=JSON 数组字符串，每项如 {"type":"h1","text":"一、简介","toggleable":true}；单次≤100 块）。
+    - "table"：插入真表格块（page_ref, rows=二维数组 JSON；has_column_header, has_row_header, after_block_id 可选）。
+    - "update"：原地改块（block_id, patch=JSON 对象字符串；支持 dry_run）。
+    - "highlight"：给块内关键词上色（block_ids 逗号分隔, keywords 用 | 分隔多个, color 默认 red），保留原有加粗/斜体/链接/颜色。
+    - "nest"：把块复制进折叠标题并删原块（heading_block_id, block_ids 逗号分隔；支持 dry_run）。
+    - "move"：原地重排块（block_ids 逗号分隔, after_block_id 为空表示移到末尾；支持 dry_run）。
+    返回对应操作原本的 JSON 结果；未知 action 返回 {ok:false,error,supported}。"""
+    a = (action or "").strip().lower()
+    if a == "append":
+        return notion_append_blocks(page_ref, blocks)
+    if a == "table":
+        return notion_append_table(page_ref, rows, has_column_header, has_row_header, after_block_id)
+    if a == "update":
+        return notion_update_block(block_id, patch, dry_run)
+    if a == "highlight":
+        return notion_highlight(block_ids, keywords, color)
+    if a == "nest":
+        return notion_nest_blocks(heading_block_id, block_ids, dry_run)
+    if a == "move":
+        return notion_move_blocks(block_ids, after_block_id, dry_run)
+    return json.dumps({"ok": False, "error": f"未知 action: {action}",
+                       "supported": ["append", "table", "update", "highlight", "nest", "move"]},
+                      ensure_ascii=False)
+
+
+@server.tool()
+def notion_manage(action: str, page_ref: str = "", output_path: str = "",
+                  page_ids: str = "", remember: bool = True, from_archive_log: bool = False,
+                  block_ids: str = "", dry_run: bool = False, from_log: bool = False) -> str:
+    """页面/块的生命周期管理统一入口。action 取值：
+    - "backup"：备份整页 JSON（page_ref, output_path 可选；任何改动前必做）。
+    - "archive"：把页面移入 Notion 回收站（page_ids 逗号分隔, remember 默认 true 记入恢复日志）。
+    - "restore_page"：撤销归档（page_ids 逗号分隔；或 from_archive_log=true 按日志批量恢复）。
+    - "delete_blocks"：原地归档块（block_ids 逗号分隔, dry_run 可选），记录到恢复日志。
+    - "restore_blocks"：恢复被归档的块（block_ids 逗号分隔；或 from_log=true 按日志全量恢复）。
+    返回对应操作原本的 JSON 结果；未知 action 返回 {ok:false,error,supported}。"""
+    a = (action or "").strip().lower()
+    if a == "backup":
+        return notion_backup_page(page_ref, output_path)
+    if a == "archive":
+        return notion_archive_page(page_ids, remember)
+    if a == "restore_page":
+        return notion_restore_page(page_ids, from_archive_log)
+    if a == "delete_blocks":
+        return notion_delete_blocks(block_ids, dry_run)
+    if a == "restore_blocks":
+        return notion_restore_blocks(block_ids, from_log)
+    return json.dumps({"ok": False, "error": f"未知 action: {action}",
+                       "supported": ["backup", "archive", "restore_page", "delete_blocks", "restore_blocks"]},
                       ensure_ascii=False)
 
 

@@ -147,5 +147,19 @@ python "D:/My_Program/Ai Work_Space/My Skills/.tools/publish.py" -m "fix: 说明
 
 **结论**：这两处修好后，notion-notes **不再依赖任何本地代理**；开代理也不会冲突（`NO_PROXY=*` 让请求始终直连）。
 
+## 工具整合为 5 个统一入口（2026-12-15）
+
+为了减少 MCP 工具数量，把 17 个独立工具合并成 5 个（原内部实现函数与逻辑完全保留，行为不变，仅改工具入口）：
+
+| 新入口 | 覆盖的原工具（action / mode） |
+|---|---|
+| `notion_search` | 原样保留 |
+| `notion_read` | `mode="blocks"` 读块结构；`mode="images"` 找裸图；`mode="style"` 取风格规则 |
+| `notion_image` | `action="download"` 下载图片；`action="caption"` 图前插注释 |
+| `notion_write` | `action="append"` / `"table"` / `"update"` / `"highlight"` / `"nest"` / `"move"` |
+| `notion_manage` | `action="backup"` / `"archive"` / `"restore_page"` / `"delete_blocks"` / `"restore_blocks"` |
+
+配套改动：`skills/notion-course-notes/SKILL.md`、本目录 `README.md`、`STYLE.md` 内的工具调用写法同步更新。仍走远程 raw URL 执行，**push 到 `main` 后新会话生效**。
+
 
 

@@ -10,32 +10,36 @@ agent_created: true
 
 - **`notion-notes` MCP = 大脑**：唯一持有 Notion 访问能力（令牌、API、块构造）。**所有 Notion 读写必须调用 MCP 工具**；不要自己写脚本、不要用 curl 直连 Notion API，不要在本目录重建脚本。
 - **本 skill = 手 + 分析器**：负责诊断、定方案、决定内容写法、组合调用 MCP。不实现任何 API 访问。
-- **风格唯一来源**：MCP 的 `notion_get_style_guide` 返回的 `STYLE.md`。本目录不存放风格文件，不要凭记忆猜规则。
+- **风格唯一来源**：MCP 的 `notion_read(mode="style")` 返回的 `STYLE.md`。本目录不存放风格文件，不要凭记忆猜规则。
 
 **前置条件**：`notion-notes` MCP 已连接（能调用 `notion_search`）。若当前会话搜不到这些工具，提示用户在 WorkBuddy 设置里信任/启用该 MCP 并重启会话——**不要退化成脚本方案**。
 
 ## 二、MCP 工具速查（大脑提供的能力）
 
+> 对外只有 5 个工具：`notion_search` / `notion_read` / `notion_image` / `notion_write` / `notion_manage`；原 17 项能力全部保留，按 `mode` / `action` 分流（参数名以括号内为准）。
+
 | 工具 | 用途 | 何时用 |
 |---|---|---|
 | `notion_search(query, limit)` | 定位目标页面 | 用户只给了页面名关键词时 |
-| `notion_read_page(page_ref, max_blocks)` | 读块结构（含层级、折叠标记） | 诊断必用；设大一些 |
-| `notion_analyze_images(page_ref)` | 找出缺文字的裸图，返回编号+block_id+section | 诊断"漏洞"维度必用 |
-| `notion_download_image(url, name)` | 下载图片到本地（附放大版）供看图识别 | 识别图中知识点时 |
-| `notion_insert_caption(page_ref, image_block_id, text, block_type)` | 在图前插注释，内置防重复 | 逐张补注释 |
-| `notion_append_blocks(page_ref, blocks)` | 追加任意块（每项 ≤100 项） | 只用于新增内容，**不用于整理** |
-| `notion_append_table(page_ref, rows, ...)` | 插入真表格（table 块），支持表头/单元格颜色 | 需要表格时用，别用文本模拟 |
-| `notion_highlight(block_ids, keywords, color)` | 按关键词给块内文字上色，保留原格式 | 重点高亮首选（见手段 D） |
-| `notion_delete_blocks(ids, dry_run)` | 原地归档块，可批量 | 删除空块/冗余块（可 `notion_restore_blocks` 撤销） |
-| `notion_update_block(id, patch)` | 原地改块文字/折叠状态 | 把标题设为可折叠、改错字 |
-| `notion_nest_blocks(heading_id, ids)` | 把块复制进折叠标题并删原块 | 原地折叠嵌套（先复制后删，失败回滚） |
-| `notion_move_blocks(ids, after_id)` | 原地重排块顺序 | 重排（先复制后删） |
-| `notion_backup_page(page_ref, output_path)` | 备份页面完整 JSON | **任何改动前必做** |
-| `notion_archive_page(page_ids, remember)` | 移入 Notion 回收站（可恢复） | 暂时移出视线 |
-| `notion_restore_page(page_ids, from_archive_log)` | 撤销归档 | 恢复被归档页面 |
-| `notion_get_style_guide()` | 取权威风格与折叠规则 | 诊断必用（标准基线） |
+| `notion_read(mode="blocks", page_ref, max_blocks)` | 读块结构（含层级、折叠标记） | 诊断必用；设大一些 |
+| `notion_read(mode="images", page_ref)` | 找出缺文字的裸图，返回编号+block_id+section | 诊断"漏洞"维度必用 |
+| `notion_read(mode="style")` | 取权威风格与折叠规则 | 诊断必用（标准基线） |
+| `notion_image(action="download", url, name)` | 下载图片到本地（附放大版）供看图识别 | 识别图中知识点时 |
+| `notion_image(action="caption", page_ref, image_block_id, text, block_type)` | 在图前插注释，内置防重复 | 逐张补注释 |
+| `notion_write(action="append", page_ref, blocks)` | 追加任意块（每项 ≤100 项） | 只用于新增内容，**不用于整理** |
+| `notion_write(action="table", page_ref, rows, ...)` | 插入真表格（table 块），支持表头/单元格颜色 | 需要表格时用，别用文本模拟 |
+| `notion_write(action="highlight", block_ids, keywords, color)` | 按关键词给块内文字上色，保留原格式 | 重点高亮首选（见手段 D） |
+| `notion_write(action="update", block_id, patch)` | 原地改块文字/折叠状态 | 把标题设为可折叠、改错字 |
+| `notion_write(action="nest", heading_block_id, block_ids)` | 把块复制进折叠标题并删原块 | 原地折叠嵌套（先复制后删，失败回滚） |
+| `notion_write(action="move", block_ids, after_block_id)` | 原地重排块顺序（`after_block_id` 为空=移到末尾） | 重排（先复制后删） |
+| `notion_manage(action="delete_blocks", block_ids, dry_run)` | 原地归档块，可批量 | 删除空块/冗余块（可 `restore_blocks` 撤销） |
+| `notion_manage(action="restore_blocks", block_ids, from_log)` | 恢复被归档的块 | 误删/归档后恢复 |
+| `notion_manage(action="backup", page_ref, output_path)` | 备份页面完整 JSON | **任何改动前必做** |
+| `notion_manage(action="archive", page_ids, remember)` | 移入 Notion 回收站（可恢复） | 暂时移出视线 |
+| `notion_manage(action="restore_page", page_ids, from_archive_log)` | 撤销归档 | 恢复被归档页面 |
 
 `page_ref` 可传页面标题关键词或页面 ID；多个匹配时 MCP 会返回候选，让用户选或改用 ID。
+`dry_run` 对 `update` / `nest` / `move` / `delete_blocks` 均可用：先 dry-run 校验范围再实做。
 
 ---
 
@@ -51,7 +55,7 @@ agent_created: true
 
 ### 阶段 1 · 全面诊断（自动执行，四个维度）
 
-诊断前先并行取两份基线：`notion_get_style_guide()`（标准）+ `notion_read_page(page_ref, max_blocks=大)`（现状，递归 `has_children`）。页面含图片时再调 `notion_analyze_images(page_ref)`。
+诊断前先并行取两份基线：`notion_read(mode="style")`（标准）+ `notion_read(mode="blocks", page_ref=..., max_blocks=大)`（现状，递归 `has_children`）。页面含图片时再调 `notion_read(mode="images", page_ref=...)`。
 
 逐维度检查，**每条发现必须有证据**（block_id 或原文片段），不许空泛下结论：
 
@@ -59,7 +63,7 @@ agent_created: true
 - 标题下面没有内容 / 只有一两句就断掉
 - 有孤儿块：段落没有所属章节，或出现在不合逻辑的位置
 - 空块、纯标点块、重复出现的同一句/同一图
-- 裸图（有图片但前后无文字说明）→ 用 `notion_analyze_images` 的 `bare=true`
+- 裸图（有图片但前后无文字说明）→ 用 `notion_read(mode="images", page_ref=...)` 的 `bare=true`
 - 表格/代码块残缺、链接失效的迹象
 - 章节顺序错乱（如"进阶"出现在"基础"之前）
 
@@ -71,7 +75,7 @@ agent_created: true
 - 有明显笔误、错别字、重复词
 - **注意**：内容补充要克制，按 STYLE.md"补充适度"来；不为了显得丰富而堆砌。
 
-#### 维度 3：标准对齐（严格对照 `notion_get_style_guide()`）
+#### 维度 3：标准对齐（严格对照 `notion_read(mode="style")`）
 - 一级标题是否**全部** `is_toggleable: true`，内容是否都在 children 里
 - 二级/三级标题是否按内容长度合理折叠（长则折、短则平铺，不为折叠而折叠）
 - 折叠标题是否夹带"（点击展开）"等废话后缀
@@ -123,11 +127,11 @@ agent_created: true
 - 内容缺失/笔误/完善 → 手段 B
 - 折叠/嵌套/重排/删空块 → 手段 C
 - 重点高亮（红色背景）→ 手段 D
-- **任何改动前先 `notion_backup_page`**（一次任务备份一次即可）。
+- **任何改动前先 `notion_manage(action="backup", page_ref=...)`**（一次任务备份一次即可）。
 
 ### 阶段 4 · 复验（逐条对照诊断报告）
 
-1. `notion_read_page` 重读，逐条核对诊断报告里的每个问题是否已解决。
+1. `notion_read(mode="blocks", page_ref=...)` 重读，逐条核对诊断报告里的每个问题是否已解决。
 2. 统计块总数与备份对比：纯整理类改动应**数量守恒或只少空块**；内容补充类应**只多不少**，并说明新增了哪几块。
 3. 确认折叠标记、嵌套层级、注释位置正确。
 4. 告诉用户：改了哪几项、备份路径、怎么回滚。
@@ -140,31 +144,31 @@ agent_created: true
 
 ### 手段 A：图片补注释
 
-1. `notion_analyze_images(page_ref)` → 记下裸图的 `n`、`image_block_id`、`section`。
-2. `notion_download_image(url, name)` 拿本地路径 → 看图 → 记下"编号 → 知识点短语"。短语照图中标题/核心概念命名，简短不加句号；字看不清用返回的 `large_path`。
+1. `notion_read(mode="images", page_ref=...)` → 记下裸图的 `n`、`image_block_id`、`section`。
+2. `notion_image(action="download", url=..., name=...)` 拿本地路径 → 看图 → 记下"编号 → 知识点短语"。短语照图中标题/核心概念命名，简短不加句号；字看不清用返回的 `large_path`。
    - **成片连图不必征求同意**（用户长期规则，已写入 STYLE.md）：多张图连在一起、中间没有任何文字时，直接逐张看图、按每张图自己的内容各写一条解释，**不要停下来问**，也不许几张共用一条。
-3. 按 `notion_get_style_guide()` 的块类型/前缀/后缀写注释；用户本次有特殊要求可临时覆盖，不改配置。
-4. `notion_insert_caption(page_ref, image_block_id, text, block_type)` 逐张插入（已有相同文字会自动跳过；`unsupported` 块保持原样）。
-5. 复验：再跑 `notion_analyze_images` 确认裸图消除、顺序正确。
+3. 按 `notion_read(mode="style")` 的块类型/前缀/后缀写注释；用户本次有特殊要求可临时覆盖，不改配置。
+4. `notion_image(action="caption", page_ref=..., image_block_id=..., text=..., block_type=...)` 逐张插入（已有相同文字会自动跳过；`unsupported` 块保持原样）。
+5. 复验：再跑 `notion_read(mode="images", page_ref=...)` 确认裸图消除、顺序正确。
 
 ### 手段 B：内容补齐 / 修正
 
-1. 读现状 `notion_read_page`，确认插入点（哪个章节、哪个块之后）。
+1. 读现状 `notion_read(mode="blocks", page_ref=...)`，确认插入点（哪个章节、哪个块之后）。
 2. 按 简介 / 安装或准备 / 核心概念速查 / 少量精选示例 / 学习路线 组织（按领域裁剪，不必凑齐）。**补充适度**：示例 1~2 段够说明问题即可，不要为每个小点堆一大段代码。
-3. `notion_append_blocks(page_ref, blocks)` 写入，blocks 为 JSON 数组字符串，每项如 `{"type":"h1","text":"一、简介","toggleable":true}`。支持 `text/paragraph`、`h1/h2/h3`、`code`、`quote`、`bullet`、`number`、`callout`、`divider`、`toggle`。**一次最多 100 块**，超量分批。
-4. 局部修正用 `notion_update_block`；笔误只改文字，不动结构。
+3. `notion_write(action="append", page_ref=..., blocks=...)` 写入，blocks 为 JSON 数组字符串，每项如 `{"type":"h1","text":"一、简介","toggleable":true}`。支持 `text/paragraph`、`h1/h2/h3`、`code`、`quote`、`bullet`、`number`、`callout`、`divider`、`toggle`。**一次最多 100 块**，超量分批。
+4. 局部修正用 `notion_write(action="update", block_id=..., patch=...)`；笔误只改文字，不动结构。
 5. 复验：读回确认新增内容位置正确、折叠标记符合规则。
 
 ### 手段 C：布局整理（原地）
 
 **铁律：在哪一页就在哪一页改，绝不跨页搬运。** 子页面（child_page）的内容属于子页，必须在子页内整理；不要提取到父页做"整理版导航/摘要"——用户明确否决过这种做法。父页只整理父页自己的块。
 
-1. `notion_read_page(page_ref, max_blocks)` 设大一些，注意递归进 `has_children`（表格、已有折叠标题都有子块）。
-2. `notion_update_block(block_id, '{"heading_1":{"is_toggleable":true}}')` 把标题设为可折叠。
-3. `notion_nest_blocks(heading_id, "子块ID,子块ID,...")` 把章节内容**复制进标题 children 并校验成功后自动删除原块**（先复制后删，永不先删；失败自动回滚副本）。一次调用处理一个章节（标题到下一同级标题之间的块）。
-4. `notion_delete_blocks(ids, dry_run)` 原地归档空块/冗余块（可 `notion_restore_blocks` 撤销）；`notion_move_blocks(ids, after_id)` 原地重排（先复制后删）。
+1. `notion_read(mode="blocks", page_ref=..., max_blocks=大)` 设大一些，注意递归进 `has_children`（表格、已有折叠标题都有子块）。
+2. `notion_write(action="update", block_id=..., patch='{"heading_1":{"is_toggleable":true}}')` 把标题设为可折叠。
+3. `notion_write(action="nest", heading_block_id=..., block_ids="子块ID,子块ID,...")` 把章节内容**复制进标题 children 并校验成功后自动删除原块**（先复制后删，永不先删；失败自动回滚副本）。一次调用处理一个章节（标题到下一同级标题之间的块）。
+4. `notion_manage(action="delete_blocks", block_ids=..., dry_run=...)` 原地归档空块/冗余块（可 `notion_manage(action="restore_blocks", ...)` 撤销）；`notion_write(action="move", block_ids=..., after_block_id=...)` 原地重排（先复制后删）。
 5. `dry_run` 用于验证嵌套/删除范围，**先 dry-run 再实做**。
-6. **注意**：`notion_append_blocks` 只用于新增内容，**不要用它做布局整理**。`child_page` 类块不可复制嵌套，遇到时跳过、保持原样。二/三级短标题不要为了折叠而折叠。
+6. **注意**：`notion_write(action="append", ...)` 只用于新增内容，**不要用它做布局整理**。`child_page` 类块不可复制嵌套，遇到时跳过、保持原样。二/三级短标题不要为了折叠而折叠。
 
 ### 手段 D：重点高亮（红字，不动原有高亮）
 
@@ -172,10 +176,10 @@ agent_created: true
 
 1. 先定清单：每节挑 1~2 处核心结论 / 硬性红线 / 易错点，整页控制在 10~15 处。
 2. **颜色用红色文字（`red`）**，不是红底黑字（`red_background`）。Notion 同一段文字**只能有一个颜色**，红字与灰底（`gray_background`）不能叠加——默认取红字，用户明确要灰底时才换，并在交付时如实说明这个平台限制。
-3. **首选 `notion_highlight(block_ids, keywords, color="red")`**：keywords 用 `|` 分隔多个目标短语，工具会自动按字符区间切分 `rich_text`，**保留原有加粗/斜体/下划线/颜色/链接/行内代码**，只改关键词那段的颜色。比手工重写安全得多。
-4. 关键词跨块时按块分批调用；`notion_highlight` 对 mention/equation 段原样跳过，不会破坏。
+3. **首选 `notion_write(action="highlight", block_ids=..., keywords=..., color="red")`**：keywords 用 `|` 分隔多个目标短语，工具会自动按字符区间切分 `rich_text`，**保留原有加粗/斜体/下划线/颜色/链接/行内代码**，只改关键词那段的颜色。比手工重写安全得多。
+4. 关键词跨块时按块分批调用；`highlight` 对 mention/equation 段原样跳过，不会破坏。
 5. **铁律：只加色，不改字**。不改写、不补标点、不调整语序——高亮前后文字必须逐字一致。
-6. 表格、代码块、图片块不刷红；表格内要强调就在 `notion_append_table` 建表时给单元格 `color`。
+6. 表格、代码块、图片块不刷红；表格内要强调就在 `notion_write(action="table", ...)` 建表时给单元格 `color`。
 7. 复验：读回对比原文，确认文字未变、原有格式未被冲掉。
 
 ---
@@ -190,7 +194,7 @@ agent_created: true
 
 用户用 **ccswitch** 迁移配置，MCP 与对应 skill 会一起带过去，所以**"别的 agent 能不能看到"不作为判断依据**。按职责边界决定落点：
 
-- **笔记长什么样**（注释写法、高亮颜色、折叠层级、标题命名、用词）→ **MCP 目录下的 `STYLE.md`**（`notion_get_style_guide` 返回的 `source` 路径）。它是风格唯一来源，一次修改全局生效；不在 skill 里重复写风格细节。
+- **笔记长什么样**（注释写法、高亮颜色、折叠层级、标题命名、用词）→ **MCP 目录下的 `STYLE.md`**（`notion_read(mode="style")` 返回的 `source` 路径）。它是风格唯一来源，一次修改全局生效；不在 skill 里重复写风格细节。
 - **什么时候做什么 / 怎么判断 / 交付话术**（诊断流程、成片连图不问直接补、改完提醒 Ctrl+R、备份时机、工具调用顺序）→ **本 SKILL.md**。
 - **API 能力本身**（新工具、参数、错误兜底）→ MCP 的 `server.py`。
 - 用户说"这次用 XX 风格"→ 仅本次调用覆盖，不改任何文件。
@@ -202,8 +206,8 @@ agent_created: true
 
 ## 七、恢复与安全约定
 
-- **撤销归档**：`notion_restore_page(from_archive_log=true)`，或传逗号分隔的页面 ID。
-- **内容有损回滚**：用 `notion_backup_page` 产出的 JSON 对照，通过 `notion_append_blocks` 手工重建。
+- **撤销归档**：`notion_manage(action="restore_page", from_archive_log=true)`，或传逗号分隔的页面 ID。
+- **内容有损回滚**：用 `notion_manage(action="backup", ...)` 产出的 JSON 对照，通过 `notion_write(action="append", ...)` 手工重建。
 - 令牌由 MCP 统一管理，本 skill 不接触、不落盘。
 - 改动前必备份；临时图片由大脑下载到系统临时目录，用完可清理。
 - 归档优先于永久删除；不擅自永久删页面。
@@ -211,5 +215,5 @@ agent_created: true
 
 ## 八、详细参考
 
-- 风格与折叠规则：`notion_get_style_guide()`（唯一权威源，MCP 目录 `STYLE.md`）
+- 风格与折叠规则：`notion_read(mode="style")`（唯一权威源，MCP 目录 `STYLE.md`）
 - Notion API 要点与踩坑：由 MCP 内部处理；出现异常时看工具返回的错误信息，不要自行绕过 MCP。
