@@ -172,11 +172,11 @@
         "headers": {
           "Authorization": "Bearer ${CONTEXT7_API_KEY}"
         },
-        "enabled": true
+        "description": "Context7 MCP：从源头拉取最新、按版本切片的库/框架/SDK 文档与代码示例，供 agent 写代码前查阅，避免过时 API 与幻觉接口。"
       },
       "enabled": {
         "claude": false,
-        "codex": true,
+        "codex": false,
         "gemini": false,
         "grokbuild": false,
         "opencode": false,
@@ -188,9 +188,9 @@
         "omp": false,
         "dsh": false,
         "copilot": false,
-        "workbuddy": false
+        "workbuddy": true
       },
-      "description": null,
+      "description": "Context7 MCP：从源头拉取最新、按版本切片的库/框架/SDK 文档与代码示例，供 agent 写代码前查阅，避免过时 API 与幻觉接口。",
       "managed_by": "user"
     },
     "node_repl": {
