@@ -351,6 +351,13 @@ def notion_analyze_images(page_ref: str) -> str:
             pending_label = ""
         elif b["type"] in label_types and t.strip() and not b.get("has_children"):
             pending_label = t.strip()
+        if b["type"] == "image":
+            img_no += 1
+            img = b.get("image", {})
+            url = (img.get("file") or {}).get("url") or (img.get("external") or {}).get("url")
+            images.append({"n": img_no, "block_id": b["id"], "parent_id": page["id"],
+                           "section": section, "label": pending_label,
+                           "bare": not bool(pending_label.strip()), "url": url})
         if b.get("has_children"):
             subs = children(b["id"])
             if t.strip() and not b["type"].startswith("heading"):
