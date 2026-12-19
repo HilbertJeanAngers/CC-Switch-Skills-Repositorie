@@ -141,11 +141,11 @@ def urlopen_retry(req, timeout=40):
 
 
 # ---------- 底层 API ----------
-def api(method, path, body=None, timeout=40):
+def api(method, path, body=None, timeout=40, version=None):
     url = BASE + path
     headers = {
         "Authorization": "Bearer " + get_token(),
-        "Notion-Version": VERSION,
+        "Notion-Version": version or VERSION,
         "Content-Type": "application/json",
     }
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -440,7 +440,19 @@ def notion_insert_caption(page_ref: str, image_block_id: str, text: str,
         ok2, data = api("PATCH", f"/blocks/{parent_id}/children",
                         {"children": [block], "after": kids[idx - 1]["id"]})
     else:
-        ok2, data = api("PATCH", f"/blocks/{parent_id}/children", {"children": [block]})
+        # 图片是父块的第一个块：没有可用的 after 锚点。旧版 append 只会追加到末尾，
+        # 这里用新版 API 的 position={"type":"start"} 插到最前（2026-03-11 起支持）。
+        ok2, data = api("PATCH", f"/blocks/{parent_id}/children",
+                        {"children": [block], "position": {"type": "start"}},
+                        version="2026-03-11")
+        if not ok2:
+            # 极少数旧工作区/版本不认 position：退回追加（调用方会看到 inserted_to 提示）
+            ok2, data = api("PATCH", f"/blocks/{parent_id}/children", {"children": [block]})
+            if ok2:
+                new_id = (data.get("results") or [{}])[0].get("id")
+                return json.dumps({"ok": True, "inserted": True, "block_id": new_id,
+                                   "text": text, "warning": "position=start 不被接受，已追加到末尾，需手动重排"},
+                                  ensure_ascii=False)
     if ok2:
         new_id = (data.get("results") or [{}])[0].get("id")
         return json.dumps({"ok": True, "inserted": True, "block_id": new_id, "text": text},
